@@ -1565,6 +1565,66 @@ Existing root-level `tallydiff` reconciliation, ingestion, configuration/profile
 normalization, export, and review interfaces retain their contracts below.
 Discovery adds **no root-level exports or compatibility aliases**.
 
+### Reporting foundation (v0.9 Stage 1 development)
+
+`build_report` and `export_report_html` add an independent reporting API. They
+do not add Streamlit controls in this stage, change reconciliation, or replace
+the existing CSV and JSON exporters. The package version remains 0.8.0 during
+this development stage; the HTML report has its own format version 1.
+
+```python
+from tallydiff import build_report, export_report_html
+
+# These are the completed result, exact source bytes, and directional mapping
+# from the same successful run, not subsequently edited UI controls.
+snapshot = build_report(
+    result,
+    data_a=data_a,
+    data_b=data_b,
+    mapping=mapping,
+    label_a="ledger.csv",
+    label_b="export.xlsx",
+    format_a="csv",
+    format_b="xlsx",
+    worksheet_b="Ledger",
+    # review_session=saved_session,  # Optional committed annotation snapshot.
+)
+html_bytes = export_report_html(snapshot)
+```
+
+`build_report(result, *, data_a, data_b, mapping, label_a, label_b, format_a,
+format_b, worksheet_a=None, worksheet_b=None, review_session=None)` uses the
+existing review-binding validation over stored evidence; it never ingests,
+normalizes, searches subsets, or reconciles again. The caller must supply inputs
+from that same completed run. This responsibility cannot be proved by hashing
+without re-ingestion, and digests are not authenticity or accounting approval.
+Labels are presentation only. Uploaded bytes are hashed, not retained.
+
+The frozen, slotted `ReportSnapshot` retains the complete original result and
+source-record identities, two `ReportSource` manifests, ordered key and amount
+mappings, and `CategoryTotals` for every financial category, including zero-count
+categories. Counts, source totals and exact category deltas conserve the stored
+result. Accepted tolerance variance is separate; opposing deltas can cancel.
+Optional `review_session` must reference that exact result object, match its
+same-run binding fingerprint, and cover all exceptions in order. Dispositions
+and notes remain separate from financial findings. Invalid domain information
+raises `ReportError`; argument type checks may also raise `TypeError`. Use the builder
+to validate same-run manifests; direct snapshot construction checks structure
+and conservation but cannot authenticate metadata against an opaque digest.
+Construction performs full stored-evidence validation on demand; it is not a
+constant-time operation or a global cache.
+
+HTML bytes are UTF-8, deterministic, script-free, offline and print-friendly,
+with no generated timestamp or external resources. They include every finding,
+controls, configuration, category totals, source references, stored secondary
+and correspondence evidence, and optional saved analyst annotations. Exact
+amounts are never converted to floats or rounded. Arbitrary included strings
+use HTML-escaped JSON notation: decode the JSON to recover Unicode, control
+characters and original line endings exactly. Composite keys remain ordered
+arrays. Full raw source-field collections stay on the snapshot rather than
+being duplicated into the HTML summary; retain the original inputs. No XLSX or
+PDF exporter, automatic persistence, or v1.0 compatibility promise is introduced.
+
 ### Discovery module boundary (v0.8.0)
 
 Import discovery interfaces explicitly from `tallydiff.discovery`:

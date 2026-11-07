@@ -795,7 +795,18 @@ def test_public_exporter_signature_legacy_api_and_package_version():
     assert list(original_signature.parameters) == ["result"]
     assert original_signature.parameters["result"].annotation is ReconciliationResult
     assert original_signature.return_annotation is bytes
-    assert set(tallydiff.__all__) == LEGACY_PUBLIC_API | {"export_reviewed_exceptions_csv"}
+    reporting_api = {
+        "REPORT_FORMAT_VERSION",
+        "CategoryTotals",
+        "ReportError",
+        "ReportSnapshot",
+        "ReportSource",
+        "build_report",
+        "export_report_html",
+    }
+    assert set(tallydiff.__all__) == (
+        LEGACY_PUBLIC_API | {"export_reviewed_exceptions_csv"} | reporting_api
+    )
     assert len(set(tallydiff.__all__)) == len(tallydiff.__all__)
     assert all(hasattr(tallydiff, name) for name in LEGACY_PUBLIC_API)
     assert tallydiff.export_review_session is export_review_session

@@ -11,6 +11,7 @@ import hashlib
 import json
 import sys
 from decimal import Decimal
+from html import escape
 from importlib.metadata import distribution
 from io import StringIO
 from pathlib import Path
@@ -30,8 +31,10 @@ from tallydiff import (
     ReviewSession,
     Source,
     bind_review_result,
+    build_report,
     export_exceptions_csv,
     export_mapping_profile,
+    export_report_html,
     export_review_session,
     export_reviewed_exceptions_csv,
     ingest_csv,
@@ -146,6 +149,77 @@ def _csv_rows(data: bytes) -> list[list[str]]:
     return list(csv.reader(StringIO(data.decode("utf-8"), newline="")))
 
 
+def _report_html(result, data_a: bytes, data_b: bytes, *, review_session=None) -> bytes:
+    label_a = 'File A <audit> & "source".csv'
+    label_b = "File B café.csv"
+    snapshot = build_report(
+        result,
+        data_a=data_a,
+        data_b=data_b,
+        mapping=MAPPING,
+        label_a=label_a,
+        label_b=label_b,
+        format_a="csv",
+        format_b="csv",
+        review_session=review_session,
+    )
+    _check(snapshot.result is result, "Reporting replaced the completed result")
+    _check(snapshot.review_session is review_session, "Reporting changed the review snapshot")
+    _check(snapshot.finding_count == len(result.findings), "Reporting omitted findings")
+    _check(
+        snapshot.review_required_count == len(result.exceptions),
+        "Reporting changed review-required membership",
+    )
+    _check(
+        snapshot.accepted_variance == result.tolerated_delta_total,
+        "Reporting changed accepted tolerance variance",
+    )
+    _check(
+        tuple(row.category for row in snapshot.categories) == tuple(FindingCategory),
+        "Report category totals are not complete and ordered",
+    )
+    _check(
+        sum(row.count for row in snapshot.categories) == len(result.findings),
+        "Report category counts do not conserve complete findings",
+    )
+    for source, label, data, count in (
+        (snapshot.source_a, label_a, data_a, sum(len(f.rows_a) for f in result.findings)),
+        (snapshot.source_b, label_b, data_b, sum(len(f.rows_b) for f in result.findings)),
+    ):
+        _check(
+            source.label == label and source.input_format == "csv", "Report source labels changed"
+        )
+        _check(source.worksheet is None, "CSV report source has an invented worksheet")
+        _check(source.sha256 == hashlib.sha256(data).hexdigest(), "Report source digest differs")
+        _check(source.record_count == count, "Report source record count differs")
+    html = export_report_html(snapshot)
+    _check(isinstance(html, bytes), "HTML report must return bytes")
+    text = html.decode("utf-8")
+    _check(html == export_report_html(snapshot), "HTML report is not deterministic")
+    _check("TallyDiff" in text and "</html>" in text, "HTML report is incomplete")
+    _check(escape("<audit>") in text and label_a not in text, "HTML source label is not escaped")
+    _check("<script" not in text.lower(), "HTML report contains executable script markup")
+    return html
+
+
+def _clean_and_empty_reports() -> dict[str, int]:
+    empty = b"id,amount\n"
+    empty_result = reconcile(_records(empty, Source.A), _records(empty, Source.B))
+    _check(empty_result.total_a == empty_result.total_b == 0, "Empty controls differ")
+    empty_html = _report_html(empty_result, empty, empty)
+    clean = b"id,amount\n0000123,123456789012345678901234567890.00100\n"
+    clean_result = reconcile(_records(clean, Source.A), _records(clean, Source.B))
+    _check(len(clean_result.findings) == 1, "Clean finding was omitted")
+    _check(not clean_result.exceptions, "Clean result unexpectedly requires review")
+    clean_html = _report_html(clean_result, clean, clean)
+    _check(
+        b"123456789012345678901234567890.00100" in clean_html,
+        "HTML lost exact high-precision monetary text",
+    )
+    _check(b"0000123" in clean_html, "HTML lost the original leading-zero identifier")
+    return {"empty_html_bytes": len(empty_html), "clean_html_bytes": len(clean_html)}
+
+
 def _unique_review() -> dict[str, int]:
     data_a = b"id,amount\n=1+2,12.00\ncomplete,5.00\nclean,2.00\n"
     data_b = b"id,amount\nclean,2.00\ncomplete,4.00\n=1+2,10.00\n"
@@ -200,10 +274,21 @@ def _unique_review() -> dict[str, int]:
         "Reviewed CSV labels, exact note, or literal Note: prefix differ",
     )
     _check(export_exceptions_csv(result) == original, "Analyst review changed original CSV bytes")
+    original_html = _report_html(result, data_a, data_b)
+    reviewed_html = _report_html(result, data_a, data_b, review_session=restored)
+    _check(original_html != reviewed_html, "Attached analyst review is absent from the HTML")
+    _check(
+        export_review_session(restored) == session_json
+        and export_reviewed_exceptions_csv(binding, restored) == reviewed_csv
+        and export_exceptions_csv(result) == original,
+        "Reporting changed existing CSV or review JSON bytes",
+    )
     return {
         "unique_exceptions": session.total,
         "review_json_bytes": len(session_json),
         "reviewed_csv_bytes": len(reviewed_csv),
+        "exception_html_bytes": len(original_html),
+        "reviewed_html_bytes": len(reviewed_html),
     }
 
 
@@ -237,6 +322,7 @@ def _bounded_and_profile() -> dict[str, int]:
         result, data_a=data_a, data_b=data_b, mapping=MAPPING, format_a="csv", format_b="csv"
     )
     _check(ReviewSession.unreviewed(binding).total == 1, "Inferred exception is not a review item")
+    bounded_html = _report_html(result, data_a, data_b)
     profile_json = export_mapping_profile(
         MAPPING,
         amount_tolerance=Decimal("0.0100"),
@@ -269,7 +355,11 @@ def _bounded_and_profile() -> dict[str, int]:
         == profile_json,
         "Mapping profile v5 round-trip is not byte exact",
     )
-    return {"bounded_inferred_exceptions": 1, "mapping_profile_version": 5}
+    return {
+        "bounded_inferred_exceptions": 1,
+        "bounded_html_bytes": len(bounded_html),
+        "mapping_profile_version": 5,
+    }
 
 
 def main() -> None:
@@ -281,6 +371,7 @@ def main() -> None:
     parser.add_argument("--expected-version", default="0.8.0")
     args = parser.parse_args()
     report = _provenance(args.wheel, args.checkout_root, args.expected_version)
+    report.update(_clean_and_empty_reports())
     report.update(_unique_review())
     report.update(_bounded_and_profile())
     print(json.dumps({"installed_wheel_smoke": "PASS", **report}, indent=2))
