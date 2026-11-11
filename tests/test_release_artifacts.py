@@ -81,6 +81,7 @@ EXPECTED_RUNTIME_MODULES = frozenset(
         "tallydiff/normalization_config.py",
         "tallydiff/presentation.py",
         "tallydiff/profiles.py",
+        "tallydiff/report_xlsx.py",
         "tallydiff/reporting.py",
         "tallydiff/review.py",
         "tallydiff/subset_matching.py",
@@ -169,10 +170,10 @@ def test_release_freezes_exact_complete_runtime_module_allowlists():
     assert PACKAGE_MODULES == EXPECTED_RUNTIME_MODULES
     assert set(wheel_modules) == {f"src/{name}" for name in EXPECTED_RUNTIME_MODULES}
     assert set(source_modules) == {f"/src/{name}" for name in EXPECTED_RUNTIME_MODULES}
-    assert len(wheel_modules) == len(source_modules) == len(EXPECTED_RUNTIME_MODULES) == 19
+    assert len(wheel_modules) == len(source_modules) == len(EXPECTED_RUNTIME_MODULES) == 20
 
 
-@pytest.mark.parametrize("module", ["reporting", "html_report"])
+@pytest.mark.parametrize("module", ["reporting", "html_report", "report_xlsx"])
 def test_reporting_is_in_each_runtime_allowlist_exactly_once(module):
     project = Path(__file__).resolve().parents[1]
     config = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
@@ -182,7 +183,7 @@ def test_reporting_is_in_each_runtime_allowlist_exactly_once(module):
     assert f"tallydiff/{module}.py" in PACKAGE_MODULES
 
 
-@pytest.mark.parametrize("module", ["reporting", "html_report"])
+@pytest.mark.parametrize("module", ["reporting", "html_report", "report_xlsx"])
 def test_reporting_ships_exactly_once_with_checkout_source_bytes(release, module):
     project, dist, wheel, source = release
     checkout = Path(__file__).resolve().parents[1] / f"src/tallydiff/{module}.py"
@@ -201,7 +202,7 @@ def test_reporting_ships_exactly_once_with_checkout_source_bytes(release, module
         assert archive.extractfile(source_name).read() == data
 
 
-@pytest.mark.parametrize("module", ["reporting", "html_report"])
+@pytest.mark.parametrize("module", ["reporting", "html_report", "report_xlsx"])
 @pytest.mark.parametrize("artifact", ["wheel", "sdist"])
 @pytest.mark.parametrize("change", ["content", "line_endings"])
 def test_reporting_source_bytes_must_match_checkout(release, module, artifact, change):
@@ -214,7 +215,7 @@ def test_reporting_source_bytes_must_match_checkout(release, module, artifact, c
         check(release)
 
 
-@pytest.mark.parametrize("module", ["reporting", "html_report"])
+@pytest.mark.parametrize("module", ["reporting", "html_report", "report_xlsx"])
 @pytest.mark.parametrize("artifact", ["wheel", "sdist"])
 def test_reporting_duplicate_archive_members_are_rejected(release, module, artifact):
     project, dist, _, _ = release

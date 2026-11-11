@@ -718,7 +718,8 @@ Processing is local and in memory using openpyxl; Excel/LibreOffice are not
 required. Legacy `.xls`, macro-enabled `.xlsm`, templates, encrypted workbooks,
 formula calculation, table/pivot interpretation, named ranges, and reconciling
 multiple sheets at once are unsupported. The exception download remains CSV;
-TallyDiff does not write Excel workbooks. Schema version 5 profiles store mappings,
+The Python API can export XLSX reports as documented below; Streamlit workbook
+downloads belong to Stage 4. Schema version 5 profiles store mappings,
 tolerance, mode, per-component normalization, and ordered secondary pairs independently
 and the bounded policy ID independently of input format, filename, or sheet;
 valid versions 1–3 load with zero comparisons and version 4 retains comparisons.
@@ -1622,8 +1623,123 @@ amounts are never converted to floats or rounded. Arbitrary included strings
 use HTML-escaped JSON notation: decode the JSON to recover Unicode, control
 characters and original line endings exactly. Composite keys remain ordered
 arrays. Full raw source-field collections stay on the snapshot rather than
-being duplicated into the HTML summary; retain the original inputs. No XLSX or
-PDF exporter, automatic persistence, or v1.0 compatibility promise is introduced.
+being duplicated into the HTML summary; retain the original inputs. Stage 1 adds
+no automatic persistence or v1.0 compatibility promise. Stage 2's separate XLSX
+renderer is documented below; there is no dedicated PDF exporter.
+
+### XLSX reporting (v0.9 Stage 2 development)
+
+```python
+from tallydiff import WorkbookExportError, export_report_xlsx
+
+try:
+    workbook_bytes = export_report_xlsx(snapshot)
+except WorkbookExportError as exc:
+    print(exc)
+```
+
+`export_report_xlsx(report: ReportSnapshot) -> bytes` renders the complete stored
+snapshot built above, including all findings and original source records. It
+validates a separate snapshot copy under Stage 1 admission rules and leaves the
+input, record identities, categories, binding and optional review session intact.
+It does not ingest, reconcile, discover, search subsets, bind again, or persist
+files. This stage adds no Streamlit download controls. Workbook format **1** is
+a pre-release format with no permanent v1.0 compatibility commitment. The package
+version remains 0.8.0.
+
+The fixed worksheet order and row-1 schemas are:
+
+| Worksheet | Columns, in order |
+| --- | --- |
+| Summary | Measure; Value; File A total text; File B total text; Net delta text |
+| Configuration | Field; Value |
+| Findings | Matching key JSON; Category; File A amount text; File B amount text; Delta text; File A references JSON; File B references JSON; File A row count; File B row count; Review required; Accepted tolerance; Secondary status JSON; Secondary evidence JSON; Correspondence status; Correspondence evidence JSON |
+| Source evidence | Source; Source row; Matching key JSON; Original key JSON; Original amount text; Raw fields JSON |
+| Analyst review (only with an attached validated session) | Matching key JSON; Disposition; Note JSON |
+
+Summary includes controls, signed A-minus-B differences, all financial category
+counts and totals, accepted tolerance counts and net variance, secondary mismatch
+and inferred correspondence counts, and attached-review completion separately.
+Zero control difference does not imply clean findings. Saved analyst dispositions
+do not change financial categories or establish accounting approval. Clean and
+header-only results still produce all four mandatory sheets; an attached session
+with no review-required findings produces a header-only fifth sheet.
+
+Configuration retains source roles, JSON presentation labels, formats, selected
+worksheets, digests, record counts, ordered directional key and secondary
+mappings, amount mappings, exact tolerance, mode, normalization rules, the stored
+bounded-correspondence policy and binding fingerprint. Labels do not establish
+binding identity or source authenticity. Findings follow stored result order.
+Source evidence follows that order, then A before B, then stored record order;
+CSV ordinals remain logical records and XLSX ordinals remain worksheet rows.
+The source role, ordinal and structured matching key join evidence to findings.
+An absent financial side is a blank amount with row count zero.
+
+All authoritative financial values are **fixed-point Decimal text** with no
+float conversion, rounding, quantization or approximate numeric columns. Stored
+scale and negative zero survive; positive deltas have an explicit `+` sign.
+Excel arithmetic and numeric sorting on these cells require explicit conversion
+outside this API. Counts and ordinals are exact numeric cells; flags are Boolean.
+
+Authoritative arbitrary strings use compact canonical ASCII JSON:
+`ensure_ascii=True`, `allow_nan=False`, sorted object keys, separators `(',', ':')`.
+Arrays preserve order. Matching and original keys are component arrays, references
+are arrays of `[source_role, ordinal]`, and raw fields are ordered arrays of
+`[name, value]` pairs. Notes are JSON strings without a `Note: ` prefix. Decode
+JSON to recover empty strings, leading zeros, quotes, backslashes, delimiters,
+tabs, CR/LF/CRLF, NUL, other controls and supplementary Unicode exactly. An
+underscore beginning a literal `_xHHHH_` sequence (also uppercase `X`) is encoded
+as JSON `\u005f` so spreadsheet OOXML escape processing cannot reinterpret the
+original text. This extra escaping is deterministic and JSON-reversible.
+
+Secondary evidence preserves mappings, distinct values on both sides and stored
+comparison status. It does not claim row pairing or occurrence counts.
+Correspondence evidence contains the stored policy and ID, status, reason,
+anchor reference, accepted solution references and exact amount, residual
+references, ambiguity witnesses, planned/examined/reserved combinations and
+search completeness. Witnesses are alternatives; residuals remain in their
+parent finding. No export-time inference is performed.
+
+Every text cell is explicitly a string with text number format, including signed
+amounts, formula-like inputs, error tokens and URLs. Fixed sheet names, a strict
+ZIP-part allowlist and serialized XML checks prohibit formulas, inferred
+hyperlinks, external links, macros, scripts, connections and embedded objects.
+There are no charts or spreadsheet financial calculations. Headings, wrapping,
+column widths, freeze panes and table filters are restrained; no status colors
+imply approval. Calculation can remain disabled.
+
+The renderer rejects the entire export using `WorkbookExportError`, a subclass
+of `ReportError`, when any value or complete population exceeds these limits:
+
+| Limit | Workbook format 1 policy |
+| --- | --- |
+| Excel worksheet dimensions | 1,048,576 rows; 16,384 columns |
+| A single text cell, after authoritative encoding | 32,767 ASCII characters |
+| Aggregate worksheet rows, including headers and disclosure rows | 50,000 |
+| Aggregate allocated cells, including blanks | 250,000 |
+| Aggregate encoded text | 16 MiB |
+| Cumulative serialized XML | 64 MiB |
+| Final XLSX ZIP artifact | 8 MiB |
+| Numeric count or ordinal | Integer from 0 through 999,999,999,999,999 |
+| Stored Decimal exponent | Absolute exponent at most 32,767, also subject to the fixed-point cell limit |
+
+These conservative application budgets keep worksheet/cell object counts and
+serialization buffers bounded for an in-memory reporting API. They are not an
+engine capacity or process-memory guarantee: the input snapshot, preflight plan,
+openpyxl cells and XML/ZIP buffers coexist. The renderer charges rows, cells and
+text while constructing its plan, before workbook allocation. Decimal tuple and
+encoded-JSON length checks precede expansion; numeric limits avoid spreadsheet
+precision loss. XML and ZIP budgets also apply during serialization. The narrow
+openpyxl worksheet-writer adapter is tested against the locked runtime and keeps
+worksheet XML in memory rather than using openpyxl's default scratch files.
+
+No value is truncated, split, silently omitted or converted to approximate text.
+Invalid snapshots, excessive evidence and serialization failures return no
+partial bytes and create no output or worksheet scratch files. Error messages
+identify the failed policy where available. Retain existing CSV reports, HTML
+summaries and original source inputs when export is rejected; the exception CSV
+does not contain every original raw field. ZIP/core metadata may vary across
+time; logical sheet content, ordering and decoded evidence are deterministic.
 
 ### Discovery module boundary (v0.8.0)
 

@@ -34,6 +34,7 @@ from tallydiff.profiles import (
     export_mapping_profile,
     load_mapping_profile,
 )
+from tallydiff.report_xlsx import WorkbookExportError, export_report_xlsx
 from tallydiff.reporting import (
     REPORT_FORMAT_VERSION,
     CategoryTotals,
@@ -92,11 +93,13 @@ __all__ = [
     "Source",
     "SourceRecord",
     "SubsetSolution",
+    "WorkbookExportError",
     "bind_review_result",
     "build_report",
     "export_exceptions_csv",
     "export_mapping_profile",
     "export_report_html",
+    "export_report_xlsx",
     "export_review_session",
     "export_reviewed_exceptions_csv",
     "ingest_csv",

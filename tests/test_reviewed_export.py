@@ -803,6 +803,8 @@ def test_public_exporter_signature_legacy_api_and_package_version():
         "ReportSource",
         "build_report",
         "export_report_html",
+        "export_report_xlsx",
+        "WorkbookExportError",
     }
     assert set(tallydiff.__all__) == (
         LEGACY_PUBLIC_API | {"export_reviewed_exceptions_csv"} | reporting_api

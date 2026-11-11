@@ -31,6 +31,7 @@ PACKAGE_MODULES = frozenset(
         "normalization_config",
         "presentation",
         "profiles",
+        "report_xlsx",
         "reporting",
         "review",
         "subset_matching",
