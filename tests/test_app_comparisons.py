@@ -137,7 +137,7 @@ def test_unique_secondary_mismatch_requires_review_without_changing_amounts(
     assert table["Delta (A - B)"].tolist() == [delta]
     assert table["Secondary differences"].tolist() == ["Department ↔ Cost Center"]
     assert not any(frame.key and frame.key.startswith("tolerated_") for frame in app.dataframe)
-    assert any("require review" in warning.value for warning in app.warning)
+    assert any("requires review" in warning.value for warning in app.warning)
     if category is FindingCategory.EXACT_MATCH:
         assert any("Control totals agree" in warning.value for warning in app.warning)
     assert len(_exception_downloads(app)) == 1

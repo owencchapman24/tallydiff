@@ -1,6 +1,6 @@
 # TallyDiff
 
-**TallyDiff v0.8.0** compares two structured financial exports locally
+**TallyDiff** compares two structured financial exports locally
 and explains which matching key groups account for their difference. Pair key columns, such as
 vendor and invoice number, then compare unique records or explicitly aggregate
 all rows sharing each key, or review bounded one-to-many correspondence.
@@ -8,8 +8,14 @@ Optional normalization handles known differences in
 key representation while preserving every original source row as evidence.
 Optional secondary fields compare additional evidence after keys are matched.
 
-TallyDiff **v0.8.0** includes **Reconciliation Discovery** for profiling source
-columns, reviewing mapping suggestions, and inspecting advisory diagnostics.
+**v0.9 development** adds a guided workflow, offline HTML summaries, Excel
+workbooks, a built-in example and a local launcher. The last tagged version
+is **v0.8.0**. This branch keeps the same reconciliation rules.
+
+[Quick start](#quick-start) · [Try an example](#sample-workflow) ·
+[More demos](docs/demo.md) · [Choose a report](#reports-and-downloads)
+
+## What you can compare
 
 - **CSV and XLSX inputs**, including CSV ↔ XLSX in either direction. Select one
   worksheet per workbook; multiple worksheets require an explicit choice.
@@ -49,38 +55,44 @@ and [XLSX cell policies](#xlsx-worksheet-and-cell-policies) before preparing exp
 TallyDiff v0.7.0 introduced analyst review while retaining bounded correspondence and
 mapping-profile schema v5. Review-session JSON uses its independent schema v1.
 
-![TallyDiff sample reconciliation](docs/tallydiff-demo.png)
-
-The screenshot shows the synthetic +245 CSV example in an earlier interface.
-The same zero-comparison Unique records result remains valid. This historical
-image predates secondary-comparison controls, normalization, reconciliation modes,
-review controls, tolerance, mapping profiles, and XLSX worksheet selection; it
-does not show the full current workflow.
-
 ## Quick start
 
-Requirements: Python **3.12+** and [uv](https://docs.astral.sh/uv/).
-Clone this repository, then run these commands from its root:
+From the project folder, use [uv](https://docs.astral.sh/uv/) to start
+TallyDiff with Python **3.12+** and the locked dependencies.
 
 ```bash
-uv sync --locked
-uv run streamlit run src/tallydiff/app.py
+uv run --locked tallydiff
 ```
 
-Open <http://127.0.0.1:8501>. The tracked `.streamlit/config.toml` binds the server
-to the local machine and disables Streamlit usage telemetry. TallyDiff does not
-send uploaded data to external services, cache it globally, or save it to disk.
-Files and results are held in the local session; downloaded reports are saved
-where you choose. Installing dependencies requires network access initially.
+Open <http://127.0.0.1:8501>. Press **Ctrl+C** in the terminal when finished.
+See the [launcher guide](docs/launcher.md) for a different port, the
+`python -m tallydiff` command and running from an installed wheel.
+
+The launcher binds to this computer and disables Streamlit usage telemetry.
+The first install needs network access. TallyDiff keeps uploaded data and
+results in the local session. Download anything you want to keep before
+closing or refreshing the page.
+
+| Tab | What to do |
+| --- | --- |
+| **Files** | Choose the two exports or try the built-in example. Select a worksheet if a workbook has several. |
+| **Mapping** | Match keys and amounts manually, inspect suggestions, or reuse a saved profile. Expand secondary comparisons for extra checks. |
+| **Run** | Check both sets of columns, choose a mode and tolerance, and read any warnings before running. |
+| **Results** | Review totals, trace exceptions back to source records, save notes and prepare reports. |
+
+You can revisit a tab without losing your selections. Changing a source or
+worksheet resets the mapping. Save a review session before editing inputs or
+configuration because edits can clear the current result and its review.
 
 ## Sample workflow
 
 The files in `sample_data/` contain only synthetic records.
 
-1. Upload `sample_data/file_a.csv` as **File A** and `sample_data/file_b.csv` as
-   **File B** under **1. Choose files**. The app displays filenames and validated
-   column names. For XLSX inputs, select the worksheet first.
-2. Under **2. Map columns**, inspect **Discovery — advisory** and expand
+1. On **Files**, turn on **Try sample files**. Alternatively, upload
+   `sample_data/file_a.csv` as **File A** and `sample_data/file_b.csv` as **File B**.
+   Choose **Continue to mapping**. When resuming a saved review, use the same
+   source as before. A checkout with different line endings changes the bytes.
+2. Open **Explore mapping suggestions and column profiles** and expand
    **File A column profile** and **File B column profile**. Each sample has three
    data rows and three columns. Profiling does not execute reconciliation.
 3. Review **Key candidate evidence** and **Amount candidate evidence**. Candidate
@@ -97,12 +109,12 @@ The files in `sample_data/` contain only synthetic records.
    | Key field 2 | Invoice Number | Invoice Ref |
    | Amount | Invoice Amount | Gross Amount |
 
-5. Under **3. Run reconciliation**, review **Configuration diagnostics — advisory**
+5. Choose **Continue to run**. Open **Key overlap, duplicate counts and amount coverage**
    for the selected mapping. The sample has three eligible key rows per side,
    two distinct overlapping keys, and no duplicate excess. Candidate amount
    totals are **2550** and **2305**; these are diagnostics, not mapping authority.
-6. Optionally click **Inspect possible key differences** under
-   **Possible key differences — advisory**. The sample's two unmatched keys differ
+6. Optionally expand **Inspect possible key differences** and click the button
+   inside. The sample's two unmatched keys differ
    in both components, so no qualifying candidates are identified. That does not
    verify the data or mapping.
 7. Leave **Reconciliation mode** at **Unique records** and **Amount tolerance** at
@@ -127,7 +139,7 @@ The files in `sample_data/` contain only synthetic records.
 
    Click **Prepare review downloads**, then **Download reviewed exception report**
    or **Download review session**. To resume later, rerun the equivalent
-   reconciliation, upload the JSON under **Review session JSON**, and click
+   reconciliation, open **Resume a saved review**, upload the JSON and click
    **Apply review session**.
 
 The pair order defines the composite key. Incomplete mappings or repeated key
@@ -138,6 +150,33 @@ again. Review controls and evidence selection preserve the current result.
 
 Discovery does not change these expected financial results. Only the analyst's
 selected configuration is passed to reconciliation.
+
+Try [two demos with equal totals](docs/demo.md) to see a cost-center mismatch
+and an invoice paid in two parts.
+
+## Reports and downloads
+
+On **Results**, choose **Prepare HTML** or **Prepare XLSX**, then download the
+file. Both formats cover every finding, including clean matches. They also work
+for header-only inputs. Filters only change the table on screen.
+
+| What you need | File | Contents |
+| --- | --- | --- |
+| A printable summary | HTML | Totals, configuration, categories, findings and source references. Opens offline. |
+| A detailed workbook | XLSX | Summary, configuration, findings, original source fields and optional analyst review. [Workbook limits](#xlsx-reporting) apply. |
+| Just the exceptions | CSV | All review-required groups. The original financial export stays independent of analyst edits. |
+| Exceptions with annotations | Reviewed CSV | The exception list with committed dispositions and notes. |
+| To resume the review | Review session JSON | Saved annotations bound to the same source bytes and configuration. |
+| Settings for another pair | Mapping profile JSON | Column pairs and run settings. Download it on **Run**. |
+
+Report annotations are off by default. Select **Save note** before turning
+on **Include saved notes and dispositions**. Editing a saved annotation
+invalidates prepared reports that include it. Prepare those files again to
+use the latest edits. A new run resets report inclusion to off.
+
+**Prepare review downloads** saves the current valid note and prepares the
+reviewed CSV and session JSON. You still need to download the files.
+Keep reports and sessions private when they include sensitive data.
 
 ## Reconciliation Discovery — v0.8.0
 
@@ -545,7 +584,7 @@ To reuse a profile:
 
 1. Upload the new File A and File B exports (CSV or XLSX). Select worksheets
    for workbooks before applying a profile.
-2. Under **Mapping profile**, upload the saved JSON file. Selecting a file alone
+2. On **Mapping**, open **Reuse a mapping profile** and upload the JSON. Selecting it alone
    does not change the current configuration.
 3. Click **Apply profile**. TallyDiff validates the entire profile and every
    required column on its configured side before changing any setting.
@@ -717,11 +756,11 @@ any exception report to locate its evidence.
 Processing is local and in memory using openpyxl; Excel/LibreOffice are not
 required. Legacy `.xls`, macro-enabled `.xlsm`, templates, encrypted workbooks,
 formula calculation, table/pivot interpretation, named ranges, and reconciling
-multiple sheets at once are unsupported. The exception download remains CSV;
-The Python API can export XLSX reports as documented below; Streamlit workbook
-downloads belong to Stage 4. Schema version 5 profiles store mappings,
-tolerance, mode, per-component normalization, and ordered secondary pairs independently
-and the bounded policy ID independently of input format, filename, or sheet;
+multiple sheets at once are unsupported. The exception download remains CSV.
+Use **Prepare XLSX** on **Results** for a complete workbook.
+Schema version 5 profiles store mappings, tolerance, mode, per-component
+normalization, ordered secondary pairs and the bounded policy ID independently
+of input format, filename or sheet;
 valid versions 1–3 load with zero comparisons and version 4 retains comparisons.
 Versions 1/2 also load with normalization off.
 
@@ -942,6 +981,9 @@ spreadsheet. Numeric amount/delta cells are never prefixed or otherwise rewritte
 | `presentation.py` | UTF-8 decoding, configuration identity, review filtering/sorting and display strings. |
 | `review.py` | Immutable analyst annotations, deterministic result binding, and validated review-session JSON. |
 | `export.py` | Complete original/reviewed exception CSV and structured stored correspondence evidence. |
+| `reporting.py` | Complete immutable snapshot of a run and optional saved annotations. |
+| `html_report.py`, `report_xlsx.py` | Offline HTML and bounded XLSX rendering of the same snapshot. |
+| `__main__.py` | Local launcher for the console command and Python module. |
 | `app.py` | Streamlit controls, session-local discovery caches and explicit adoption, review lifecycle, errors, results, downloads and source evidence. |
 
 Established public Python APIs are exposed through `tallydiff`; discovery interfaces
@@ -986,14 +1028,15 @@ lists the wheel's runtime modules individually, including both normalization
 modules, plus metadata. The sdist also explicitly lists each runtime module,
 excluding arbitrary package-local files even if they have a `.py` extension. The source distribution
 retains source, tests, developer scripts, project metadata, README, synthetic
-samples, the screenshot, CI workflow, and local Streamlit configuration.
+samples, the [historical screenshot](docs/tallydiff-demo.png), demo and launcher
+guides, CI workflow and local Streamlit configuration.
 
 Build exclusions also reject `%SystemDrive%/`, `benchmark_output/`, caches, build
 output, virtual environments, review patches, and IDE files, even when present in
 the local tree. `.gitignore` provides additional workspace hygiene. The stdlib
 artifact guard checks both archives without extraction: exact intended file sets,
 metadata versions, and source bytes must match the current checkout. The documented
-app workflow uses that checkout, including its local configuration and samples.
+launcher works from both the checkout and the installed wheel.
 
 [CI](.github/workflows/ci.yml) runs these gates on every push and pull request
 using Python **3.12** (the minimum) and **3.14**. It starts from a clean checkout,
@@ -1076,6 +1119,28 @@ JSON under ignored, unpackaged `benchmark_output/`; do not commit benchmark outp
 or uploaded financial records.
 
 ### Manual browser release acceptance
+
+#### v0.9 workflow checks
+
+Use a fresh browser session and synthetic data. Check these interactions in
+the browser as well as with Streamlit AppTest.
+
+1. Turn on **Try sample files**. Confirm that the mapping starts empty and
+   that selecting a suggestion does nothing until you apply it. Follow the
+   [sample workflow](#sample-workflow) and verify **+245** and three exceptions.
+2. Prepare HTML and XLSX. Prepare both review downloads. Return to Mapping
+   and add a blank comparison. Check that Run is disabled and Results no
+   longer offers the previous downloads.
+3. Pair a multi-sheet XLSX with a CSV. Select a nondefault worksheet, apply
+   a compatible mapping profile and check the worksheet and columns on Run.
+   Revisit Files and Mapping to confirm the choices survive navigation.
+4. Select an exception and prepare an HTML report with annotations enabled.
+   Save a changed note. The annotated report must need preparation again.
+   Repeat the same run. Check that report inclusion is off, the row has no
+   checkmark, and selecting it once reopens the saved note.
+5. Pick a different worksheet. Check that the mapping and results clear.
+   Use the [two zero-difference demos](docs/demo.md) to check complete
+   matches, secondary exceptions, split payments and review restoration.
 
 #### Historical v0.7.0 browser evidence
 
@@ -1566,12 +1631,10 @@ Existing root-level `tallydiff` reconciliation, ingestion, configuration/profile
 normalization, export, and review interfaces retain their contracts below.
 Discovery adds **no root-level exports or compatibility aliases**.
 
-### Reporting foundation (v0.9 Stage 1 development)
+### Reporting foundation
 
-`build_report` and `export_report_html` add an independent reporting API. They
-do not add Streamlit controls in this stage, change reconciliation, or replace
-the existing CSV and JSON exporters. The package version remains 0.8.0 during
-this development stage; the HTML report has its own format version 1.
+`build_report` and `export_report_html` produce the HTML summary available
+on **Results**. The HTML report has its own format version 1.
 
 ```python
 from tallydiff import build_report, export_report_html
@@ -1623,11 +1686,10 @@ amounts are never converted to floats or rounded. Arbitrary included strings
 use HTML-escaped JSON notation: decode the JSON to recover Unicode, control
 characters and original line endings exactly. Composite keys remain ordered
 arrays. Full raw source-field collections stay on the snapshot rather than
-being duplicated into the HTML summary; retain the original inputs. Stage 1 adds
-no automatic persistence or v1.0 compatibility promise. Stage 2's separate XLSX
-renderer is documented below; there is no dedicated PDF exporter.
+being duplicated into the HTML summary. Retain the original inputs.
+There is no automatic persistence or dedicated PDF exporter.
 
-### XLSX reporting (v0.9 Stage 2 development)
+### XLSX reporting
 
 ```python
 from tallydiff import WorkbookExportError, export_report_xlsx
@@ -1640,12 +1702,11 @@ except WorkbookExportError as exc:
 
 `export_report_xlsx(report: ReportSnapshot) -> bytes` renders the complete stored
 snapshot built above, including all findings and original source records. It
-validates a separate snapshot copy under Stage 1 admission rules and leaves the
+validates a separate snapshot copy under the reporting rules and leaves the
 input, record identities, categories, binding and optional review session intact.
 It does not ingest, reconcile, discover, search subsets, bind again, or persist
-files. This stage adds no Streamlit download controls. Workbook format **1** is
-a pre-release format with no permanent v1.0 compatibility commitment. The package
-version remains 0.8.0.
+files. Workbook format **1** is a pre-release format with no permanent v1.0
+compatibility commitment.
 
 The fixed worksheet order and row-1 schemas are:
 
@@ -1997,7 +2058,7 @@ when ingesting CSV). No malformed amount is converted to zero.
 - Each run compares **two files** with **one primary amount column per side**.
   CSV must be comma-delimited UTF-8 (optional BOM); monetary text uses U.S.-style
   syntax. There is no locale inference, currency conversion, automatic sign
-  correction, or Excel export.
+  correction or exchange-rate lookup.
 - Discovery suggests bounded, deterministic mappings but never adopts them
   automatically or establishes accounting meaning. All single-column pairs are
   evaluated; top-eight seeds and at most 64 composite evaluations do not exhaust
@@ -2043,7 +2104,7 @@ when ingesting CSV). No malformed amount is converted to zero.
   with valid versions 1–4 supported; versions 1–3 restore zero comparisons. Profiles require
   compatible columns and contain configuration only. There is no managed profile library, database,
   reconciliation history, accounting-system integration, authentication, or cloud
-  collaboration/service. Run locally from the repository root.
+  collaboration/service. Run locally using the [launcher](docs/launcher.md).
 - Inputs, evidence, and reports are held in memory. There is no streaming
   reconciliation or large-file capacity guarantee. The documented 100,000-group
   validation is a synthetic test scale, not a product limit or production

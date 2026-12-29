@@ -166,7 +166,7 @@ def test_zero_delta_duplicates_still_show_warning_and_every_evidence_row() -> No
     app.button(key="run").click().run()
     assert not app.exception
     assert len(_exception_downloads(app)) == 1
-    assert any("still require review" in warning.value for warning in app.warning)
+    assert any("1 key group still requires review" in warning.value for warning in app.warning)
     assert {metric.label: metric.value for metric in app.metric}["Duplicate / ambiguous"] == "1"
     _select_first_finding(app)
     assert len(app.dataframe) == 5
@@ -264,7 +264,7 @@ def test_tolerance_default_summary_separate_evidence_and_stale_download() -> Non
     assert app.dataframe[0].value["Matching key"].tolist() == ["OUTSIDE"]
     assert app.dataframe[1].value["Category"].tolist() == ["Within tolerance"]
     assert app.dataframe[1].value["Delta (A - B)"].tolist() == ["-0.01"]
-    assert any("1 key groups require review" in item.value for item in app.warning)
+    assert any("1 key group requires review" in item.value for item in app.warning)
     assert len(_exception_downloads(app)) == 1
     app.session_state[app.dataframe[1].key] = {
         "selection": {"rows": [0], "columns": [], "cells": []}

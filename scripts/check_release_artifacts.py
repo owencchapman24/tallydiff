@@ -17,6 +17,7 @@ PACKAGE_MODULES = frozenset(
     f"tallydiff/{name}.py"
     for name in (
         "__init__",
+        "__main__",
         "_decimal",
         "amounts",
         "app",
@@ -47,8 +48,14 @@ PROJECT_FILES = frozenset(
         ".github/workflows/ci.yml",
         ".streamlit/config.toml",
         "docs/tallydiff-demo.png",
+        "docs/demo.md",
+        "docs/launcher.md",
         "sample_data/file_a.csv",
         "sample_data/file_b.csv",
+        "sample_data/ledger.csv",
+        "sample_data/statement.csv",
+        "sample_data/invoices.csv",
+        "sample_data/payments.csv",
     }
 )
 LOCAL_PARTS = frozenset(
@@ -177,9 +184,14 @@ def check_release_artifacts(dist_dir: Path, *, project_root: Path = ROOT) -> tup
                 raise ArtifactContentError(f"Duplicate wheel member: {name}")
             wheel_files[name] = wheel.read(member)
     expected_wheel = set(PACKAGE_MODULES) | {
-        f"{info}/{name}" for name in ("METADATA", "WHEEL", "RECORD")
+        f"{info}/{name}" for name in ("METADATA", "WHEEL", "RECORD", "entry_points.txt")
     }
     _check_files(wheel_files, expected_wheel, "Wheel")
+    if wheel_files[f"{info}/entry_points.txt"].splitlines() != [
+        b"[console_scripts]",
+        b"tallydiff = tallydiff.__main__:main",
+    ]:
+        raise ArtifactContentError("Unexpected wheel launcher entry points")
     _metadata(wheel_files[f"{info}/METADATA"], version, dependencies)
     wheel_metadata = BytesParser(policy=policy.default).parsebytes(wheel_files[f"{info}/WHEEL"])
     if (

@@ -868,6 +868,8 @@ def test_review_progress_filter_and_persistence_controls_precede_prepared_downlo
     app = _run_app()
     _assert_active(app)
     assert {widget.label for widget in app.button} == {
+        "Continue to mapping",
+        "Continue to run",
         "Use selected key mapping",
         "Use selected amount mapping",
         "Apply profile",
@@ -876,6 +878,8 @@ def test_review_progress_filter_and_persistence_controls_precede_prepared_downlo
         "+ Add comparison field",
         "Remove last comparison field",
         "Run reconciliation",
+        "Prepare HTML",
+        "Prepare XLSX",
         "Apply review session",
         "Prepare review downloads",
     }

@@ -46,6 +46,7 @@ def release(tmp_path):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
     wheel = {name: files[f"src/{name}"] for name in PACKAGE_MODULES}
+    wheel[f"{INFO}/entry_points.txt"] = b"[console_scripts]\ntallydiff = tallydiff.__main__:main\n"
     wheel.update({f"{INFO}/METADATA": METADATA, f"{INFO}/WHEEL": WHEEL, f"{INFO}/RECORD": b""})
     source = {f"{PACKAGE}/{name}": data for name, data in files.items()}
     source[f"{PACKAGE}/PKG-INFO"] = METADATA
@@ -67,6 +68,7 @@ REVIEW_DEVELOPER_FILES = (
 EXPECTED_RUNTIME_MODULES = frozenset(
     {
         "tallydiff/__init__.py",
+        "tallydiff/__main__.py",
         "tallydiff/_decimal.py",
         "tallydiff/amounts.py",
         "tallydiff/app.py",
@@ -128,6 +130,12 @@ def test_valid_artifacts_preserve_runtime_and_repository_files(release):
     assert check(release) == (len(wheel), len(source))
 
 
+def test_wheel_must_provide_only_the_local_launcher(release):
+    release[2][f"{INFO}/entry_points.txt"] += b"other = tallydiff.__main__:main\n"
+    with pytest.raises(ArtifactContentError, match="launcher entry points"):
+        check(release)
+
+
 def test_installed_release_metadata_matches_unchanged_runtime_contract():
     assert version("tallydiff") == VERSION
     installed = metadata("tallydiff")
@@ -170,7 +178,7 @@ def test_release_freezes_exact_complete_runtime_module_allowlists():
     assert PACKAGE_MODULES == EXPECTED_RUNTIME_MODULES
     assert set(wheel_modules) == {f"src/{name}" for name in EXPECTED_RUNTIME_MODULES}
     assert set(source_modules) == {f"/src/{name}" for name in EXPECTED_RUNTIME_MODULES}
-    assert len(wheel_modules) == len(source_modules) == len(EXPECTED_RUNTIME_MODULES) == 20
+    assert len(wheel_modules) == len(source_modules) == len(EXPECTED_RUNTIME_MODULES) == 21
 
 
 @pytest.mark.parametrize("module", ["reporting", "html_report", "report_xlsx"])
