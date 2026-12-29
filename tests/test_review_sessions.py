@@ -572,6 +572,77 @@ def test_export_byte_boundary_includes_final_lf_without_truncation(session, monk
     assert session.reviews[1].note == " Confirm \u00e9 e\u0301 \U0001f600\t\r\n"
 
 
+def test_long_composite_key_preserves_canonical_bytes_across_escape_boundaries(monkeypatch):
+    key = (' abc\\\x00"é\n🧾\r\n\\é ', "last")
+    result = reconcile((SourceRecord(Source.A, 2, key, Decimal("1")),), ())
+    binding = bind_review_result(
+        result,
+        data_a=b"a",
+        data_b=b"b",
+        mapping=ColumnMapping((("id", "id"), ("other", "other")), "amount", "amount"),
+        format_a="csv",
+        format_b="csv",
+    )
+    note = '🧾\n"\\' * 2048
+    session = ReviewSession(binding, (FindingReview(key, ReviewDisposition.REVIEW_COMPLETE, note),))
+    # Independent whole-document encoding from the original v1 writer.
+    document = json.loads(EXPECTED)
+    document["result_fingerprint"] = binding.result_fingerprint
+    document["reviews"] = [{"matching_key": key, "disposition": "review_complete", "note": note}]
+    expected = (json.dumps(document, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+    monkeypatch.setattr(domain, "_TEXT_CHUNK_CHARS", 5)
+    monkeypatch.setattr(domain, "_MAX_SESSION_BYTES", len(expected))
+    assert export_review_session(session) == expected
+    assert load_review_session(expected, binding=binding) == session
+    monkeypatch.setattr(domain, "_MAX_SESSION_BYTES", len(expected) - 1)
+    with pytest.raises(domain._ReviewExportTooLarge):
+        export_review_session(session)
+
+
+def test_size_rejection_stops_inside_one_long_escaped_key(monkeypatch):
+    prefix = "\x00" * domain._TEXT_CHUNK_CHARS
+    key = (prefix + "later",)
+    result = reconcile((SourceRecord(Source.A, 2, key, Decimal("1")),), ())
+    binding = bind_review_result(
+        result, data_a=b"a", data_b=b"b", mapping=MAPPING, format_a="csv", format_b="csv"
+    )
+    session = ReviewSession.unreviewed(binding)
+    original = json.dumps
+    encoded = []
+
+    def observe(value, *args, **kwargs):
+        if isinstance(value, str):
+            encoded.append(value)
+        return original(value, *args, **kwargs)
+
+    monkeypatch.setattr(domain.json, "dumps", observe)
+    monkeypatch.setattr(domain, "_MAX_SESSION_BYTES", len(prefix))
+    with pytest.raises(domain._ReviewExportTooLarge):
+        export_review_session(session)
+    # The first slice expands to six JSON bytes per code point. No later
+    # part of this key or its annotation should be serialized.
+    assert encoded == [prefix]
+
+
+@pytest.mark.parametrize("damage", ["note", "surrogate", "fingerprint"])
+def test_corruption_takes_precedence_over_export_size_failure(session, monkeypatch, damage):
+    if damage == "note":
+        object.__setattr__(session.reviews[-1], "note", "invalid\x00")
+    elif damage == "surrogate":
+        key = ("A" * domain._TEXT_CHUNK_CHARS + "\ud800",)
+        object.__setattr__(session.reviews[-1], "matching_key", key)
+        object.__setattr__(
+            session.binding, "exception_keys", tuple(r.matching_key for r in session.reviews)
+        )
+    else:
+        object.__setattr__(session.binding, "result_fingerprint", "")
+    monkeypatch.setattr(domain, "_MAX_SESSION_BYTES", 1)
+    monkeypatch.setattr(domain.json, "dumps", _forbidden)
+    with pytest.raises(ReviewSessionError) as exc:
+        export_review_session(session)
+    assert not isinstance(exc.value, domain._ReviewExportTooLarge)
+
+
 def test_late_invalid_review_rejects_atomically_without_constructing_a_session(
     session, monkeypatch
 ):

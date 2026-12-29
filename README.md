@@ -575,10 +575,14 @@ include all true deltas; tolerance never zeroes, rounds, or hides arithmetic.
 ## Portable mapping profiles
 
 For recurring exports with the same logical columns, save the current valid
-configuration with **Download mapping profile**. The download is available once
-the ordered key pairs, amount columns, mode, tolerance, normalization, and any
-secondary mappings are valid; you do not need to run reconciliation first. The default filename is
-`tallydiff_profile.json`, and you may rename it outside TallyDiff.
+configuration with **Download mapping profile** on **Run**. You can do this before
+running reconciliation. The default filename is `tallydiff_profile.json`.
+
+**Profiles can be up to 8 MiB** of UTF-8 JSON, including whitespace and an
+optional leading byte order mark. An oversized upload leaves the mapping alone.
+An imported file can grow when saved with indentation and escaped characters.
+If the download would exceed the limit, you can still reconcile and save your
+results. Use fewer mappings or shorter column names to make the profile smaller.
 
 A profile remembers ordered File A ↔ File B key pairs, both amount columns,
 reconciliation mode, exact Decimal tolerance (including trailing zeroes such as
@@ -714,6 +718,23 @@ TallyDiff never guesses by name or uses Excel's active-sheet setting. Names are
 shown exactly, in workbook order, including hidden/very-hidden worksheets.
 Chartsheets are not reconciliation worksheets. Only the selected sheet is ingested.
 Changing a worksheet clears mappings, results, and the exception download.
+
+Two input limits apply before reconciliation.
+
+| Limit | What counts |
+| --- | --- |
+| 256 MiB per workbook | The sum of uncompressed sizes declared by all ZIP entries, including hidden sheets, images and other parts. |
+| 2,097,152 data cells on the selected sheet | Data rows multiplied by header width. Blank fields count. The header and trailing empty rows do not. |
+
+If a workbook is too large, export the selected sheet on its own or remove
+unused columns. Keep the original files for any saved review. A fresh export
+changes the bytes required to [resume an earlier review](docs/compatibility.md).
+These checks cannot predict how much memory a run or report will need.
+
+Use unique worksheet names and a clean Excel export. Duplicate ZIP entries,
+repeated or out-of-order rows or cells, and cell references pointing to a
+different row block the read. TallyDiff uses the physical rows even if the
+declared worksheet dimensions are wrong.
 
 Headers must be nonblank, unique text, matched exactly. Numeric/date/formula
 headers, merged-header interpretation, multiple header rows, and arbitrary layouts
@@ -982,6 +1003,7 @@ spreadsheet. Numeric amount/delta cells are never prefixed or otherwise rewritte
 | Module | Responsibility |
 | --- | --- |
 | `_decimal.py` | Exact addition isolated from the caller's Decimal context. |
+| `_json_limits.py` | UTF-8 size and nesting checks for profiles and saved reviews. |
 | `amounts.py` | Strict monetary text parsing directly to Decimal. |
 | `models.py` | Validated source records, immutable evidence, findings and totals. |
 | `engine.py` | Normalization/collision preflight, grouping, classification, ordering and integrity checks. |
@@ -1095,6 +1117,15 @@ directional compatibility, atomic application, editable controls, download
 validity, configuration privacy, and stale-result clearing. XLSX tests cover
 worksheet selection, cell conversion, formula/error rejection, row references,
 corrupt inputs, resource closure, mixed-format results, and stale worksheet changes.
+
+### File workflow benchmark
+
+Run `uv run --locked python -m scripts.workflow_benchmark` to exercise tall,
+wide and sparse synthetic inputs. Add `--small` for three data rows per file.
+The command prints JSON with input sizes, timings, peak Python allocations
+and financial controls. It checks HTML keys and reopens the workbook to
+verify totals and every source field. A separate invalid case must fail in
+both discovery and ingestion. See the [Windows results](docs/v1-readiness.md#stage-3-reliability-checks).
 
 ### Discovery verification and benchmark
 

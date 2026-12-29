@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
+from tallydiff._json_limits import exceeds_json_depth, utf8_size
 from tallydiff.amounts import AmountParseError, parse_amount
 from tallydiff.configuration import ColumnMapping, ComparisonFieldMapping
 from tallydiff.models import EXACT_UNIQUE_ONE_TO_MANY_POLICY, OneToManyPolicy, ReconciliationMode
@@ -13,6 +14,11 @@ from tallydiff.normalization_config import KeyNormalizationConfig, KeyNormalizat
 _FORMAT = "tallydiff-mapping-profile"
 _VERSION = 5
 _RULE_FIELDS = ("casefold", "collapse_whitespace", "remove_punctuation", "strip_leading_zeros")
+# A 16,384-column v5 profile with two keys and 32-character mixed CJK
+# headings measured 6,160,918 bytes with the canonical ASCII escapes.
+_MAX_PROFILE_BYTES = 8 * 1024 * 1024
+_MAX_JSON_DEPTH = 8
+_MAX_NUMBER_CHARS = 32
 
 
 class ProfileError(ValueError):
@@ -22,6 +28,45 @@ class ProfileError(ValueError):
 def _column_name(value: object, label: str) -> None:
     if not isinstance(value, str) or not value.strip():
         raise ProfileError(f"{label} must be a nonblank column name.")
+    # JSON escapes can encode lone surrogates even in an ASCII input file.
+    try:
+        utf8_size(value)
+    except UnicodeEncodeError:
+        raise ProfileError(f"{label} must be valid UTF-8 text.") from None
+
+
+def _check_size(size: int, operation: str) -> None:
+    if size > _MAX_PROFILE_BYTES:
+        guidance = (
+            "Use a smaller profile or map the columns manually."
+            if operation == "input"
+            else "Use fewer mappings or shorter field names to save a smaller profile."
+        )
+        raise ProfileError(
+            f"Mapping profile {operation} exceeds the limit of {_MAX_PROFILE_BYTES:,} UTF-8 bytes. "
+            f"{guidance}"
+        )
+
+
+def _profile_text(data: bytes | str) -> str:
+    """Check raw bytes before decoding and count the optional BOM toward the limit."""
+
+    if not isinstance(data, bytes | str):
+        raise TypeError("Profile input must be bytes or str.")
+    _check_size(len(data), "input")
+    if isinstance(data, bytes):
+        text = data.decode("utf-8")
+    else:
+        _check_size(utf8_size(data, stop_after=_MAX_PROFILE_BYTES), "input")
+        text = data
+    return text.removeprefix("\ufeff")
+
+
+def _profile_number(token: str) -> int | Decimal:
+    # Only the schema version is numeric. Tolerances use exact monetary text.
+    if len(token) > _MAX_NUMBER_CHARS:
+        raise ProfileError("Profile JSON contains an oversized number.")
+    return int(token) if token.removeprefix("-").isdigit() else Decimal(token)
 
 
 def _canonical_key_normalization(
@@ -119,8 +164,9 @@ class MappingProfile:
                 columns_b,
             ),
         ):
+            headers = set(available)
             for name in dict.fromkeys(required):
-                if name not in available:
+                if name not in headers:
                     missing.append(f"File {side} is missing required column {json.dumps(name)}.")
         if missing:
             raise ProfileError("Cannot apply profile: " + " ".join(missing))
@@ -138,9 +184,16 @@ def export_mapping_profile(
     Exact matching is always an array of all-false rule objects, one per key pair.
     Ordered secondary mappings contain only directional column names. No source
     records, runtime metadata, or comparison/normalization results are serialized.
+    The writer rejects profiles that would exceed the reader's UTF-8 byte limit.
     """
 
     profile = MappingProfile(mapping, amount_tolerance, reconciliation_mode, key_normalization)
+    # A short Decimal constructor can request enormous fixed-point output.
+    # Bound both sides of the decimal point before formatting the tolerance.
+    tolerance = profile.amount_tolerance
+    whole = 1 if tolerance.is_zero() else max(1, tolerance.adjusted() + 1)
+    places = max(0, -tolerance.as_tuple().exponent)
+    _check_size(whole + bool(places) + places + tolerance.is_signed(), "export")
     component_rules = (
         profile.key_normalization.component_rules
         if profile.key_normalization is not None
@@ -151,7 +204,7 @@ def export_mapping_profile(
         "version": _VERSION,
         "key_pairs": [{"file_a": a, "file_b": b} for a, b in profile.mapping.key_pairs],
         "amount_columns": {"file_a": profile.mapping.amount_a, "file_b": profile.mapping.amount_b},
-        "amount_tolerance": format(profile.amount_tolerance, "f"),
+        "amount_tolerance": format(tolerance, "f"),
         "reconciliation_mode": profile.reconciliation_mode.value,
         "key_normalization": [
             {name: getattr(rules, name) for name in _RULE_FIELDS} for rules in component_rules
@@ -164,7 +217,13 @@ def export_mapping_profile(
             profile.one_to_many_policy.policy_id if profile.one_to_many_policy is not None else None
         ),
     }
-    return (json.dumps(document, ensure_ascii=True, indent=2) + "\n").encode("utf-8")
+    output = bytearray()
+    for chunk in json.JSONEncoder(ensure_ascii=True, indent=2).iterencode(document):
+        # Each character is one byte, and the canonical file ends in a newline.
+        _check_size(len(output) + len(chunk) + 1, "export")
+        output.extend(chunk.encode("ascii"))
+    output.extend(b"\n")
+    return bytes(output)
 
 
 def _object(value: object, fields: set[str], label: str) -> dict[str, object]:
@@ -231,14 +290,21 @@ def load_mapping_profile(data: bytes | str) -> MappingProfile:
     objects; all-false rules canonicalize to None through the MappingProfile model.
     Versions 1–3 imply no comparisons. Versions 4–5 require ordered secondary mappings.
     No numeric tolerance is coerced, and no files or reconciliation data are read.
+    The 8 MiB limit counts UTF-8 bytes, including an optional leading BOM.
     """
 
     try:
-        text = data.decode("utf-8-sig") if isinstance(data, bytes) else data
+        text = _profile_text(data)
+        if exceeds_json_depth(text, _MAX_JSON_DEPTH):
+            raise ProfileError(
+                f"Profile must contain valid UTF-8 JSON with at most {_MAX_JSON_DEPTH} "
+                "levels of nesting."
+            ) from None
         document = json.loads(
             text,
             object_pairs_hook=_unique_object,
-            parse_float=Decimal,
+            parse_int=_profile_number,
+            parse_float=_profile_number,
             parse_constant=_reject_json_number,
         )
     except (UnicodeDecodeError, ValueError, RecursionError, InvalidOperation) as exc:

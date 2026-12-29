@@ -70,6 +70,7 @@ EXPECTED_RUNTIME_MODULES = frozenset(
         "tallydiff/__init__.py",
         "tallydiff/__main__.py",
         "tallydiff/_decimal.py",
+        "tallydiff/_json_limits.py",
         "tallydiff/amounts.py",
         "tallydiff/app.py",
         "tallydiff/configuration.py",
@@ -188,7 +189,7 @@ def test_release_freezes_exact_complete_runtime_module_allowlists():
     assert PACKAGE_MODULES == EXPECTED_RUNTIME_MODULES
     assert set(wheel_modules) == {f"src/{name}" for name in EXPECTED_RUNTIME_MODULES}
     assert set(source_modules) == {f"/src/{name}" for name in EXPECTED_RUNTIME_MODULES}
-    assert len(wheel_modules) == len(source_modules) == len(EXPECTED_RUNTIME_MODULES) == 21
+    assert len(wheel_modules) == len(source_modules) == len(EXPECTED_RUNTIME_MODULES) == 22
 
 
 @pytest.mark.parametrize("module", ["reporting", "html_report", "report_xlsx"])

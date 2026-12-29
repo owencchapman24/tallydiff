@@ -12,11 +12,25 @@ copy of the earlier application or its tagged source until you have checked
 your review in the new version. A reviewed CSV is a readable backup of
 annotations. Only the JSON can reapply them in TallyDiff.
 
+The development reader checks [workbook size and structure](../README.md#xlsx-worksheet-and-cell-policies)
+before accepting the original inputs. An earlier version could skip a repeated
+row or use the last of two cells at the same address. For example, two amounts
+of 2 and 100 stored at B3 could be read as 100. Such a worksheet now fails
+validation. Verify the source ledger and obtain a corrected export. Keep the
+old reviewed CSV for reference and start a new review for the corrected data.
+
 ## Mapping profiles
 
 The proposed 1.x reader accepts all five existing profile schemas. Loading
 an older document is an in-memory operation. **Download mapping profile**
 writes a new v5 document and leaves the original alone.
+
+The development reader and writer each allow **8 MiB** of UTF-8 JSON, counting
+an optional leading byte order mark on input and the final newline on output.
+All five schemas fit within the parser's eight nesting levels and 32-character
+limit on JSON number tokens. The tolerance remains a decimal string.
+An oversized profile can be replaced by manually mapping the same columns and
+settings. Check every option before attempting a review restore.
 
 | Schema | First tagged writer | What is carried forward |
 | --- | --- | --- |
@@ -37,6 +51,10 @@ The proposed 1.x reader accepts **session v1** from v0.7.0 onward. Rerun
 the original reconciliation, choose **Resume a saved review**, and apply
 the JSON. Check the exception count, dispositions and notes. Application
 updates alone should not invalidate a review.
+
+Session v1 retains its **64 MiB** limit and byte layout. The writer validates
+the entire review before writing it in chunks. A size failure never produces a
+partial session. Save the reviewed CSV if offered.
 
 The restore must validate the complete session against the original input
 bytes, source roles and formats, worksheets, configuration and result evidence.

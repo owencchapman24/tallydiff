@@ -267,8 +267,16 @@ def test_review_module_respects_dependency_boundaries():
         "tallydiff.configuration",
         "tallydiff.normalization_config",
         "tallydiff._decimal",
+        "tallydiff._json_limits",
     }
     assert all(
         name.split(".", 1)[0] in sys.stdlib_module_names or name in allowed_domain
         for name in imports
     )
+
+
+def test_shared_json_preflight_has_no_runtime_dependencies():
+    from tallydiff import _json_limits
+
+    tree = ast.parse(Path(_json_limits.__file__).read_text(encoding="utf-8"))
+    assert not any(isinstance(node, ast.Import | ast.ImportFrom) for node in ast.walk(tree))

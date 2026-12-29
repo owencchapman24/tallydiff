@@ -2,8 +2,11 @@
 
 The baseline is [v0.9.0](https://github.com/owencchapman24/tallydiff/tree/v0.9.0)
 at `8dcf0cb`. The [tag checks](https://github.com/owencchapman24/tallydiff/actions/runs/52424244057)
-passed 5,270 tests on Python 3.12 and 3.14. The changes on `v1.0-dev` still
-need review. This audit does not designate a release candidate.
+passed 5,270 tests on Python 3.12 and 3.14. The first audited development
+commit, [565f334](https://github.com/owencchapman24/tallydiff/commit/565f33419a9d1bc2f4372a64e74ea81fb1114391),
+passed [CI run 97](https://github.com/owencchapman24/tallydiff/actions/runs/52432934040)
+with 5,290 tests and seven subtests on each interpreter. Stage 3 follows
+that commit. This branch remains in development.
 
 The goal is a first formal release of the local two-file workflow. Preserve
 the three existing modes, explicit mapping choices, exact financial evidence
@@ -27,6 +30,71 @@ not input size or memory use. The Python discovery API still evaluates every
 single-column pair. The size fallback preserves the CSV only when that export
 also succeeds. It cannot re-create a resumable session.
 
+## Stage 3 reliability checks
+
+Run `uv run --locked python -m scripts.workflow_benchmark` from the checkout.
+These synthetic results come from Windows 11 build 26300, CPython 3.12.16
+and openpyxl 3.1.5. Each row describes two files with the same dimensions.
+The command times one pass and uses `tracemalloc` on another. It starts
+with in-memory file bytes and an explicit mapping. It measures discovery,
+ingestion, unique reconciliation, the report snapshot, HTML and XLSX.
+Fixture generation, automatic suggestions, browser interaction and export
+read-back are outside those measurements. Peaks cover Python allocations
+during the pass. Native memory and process working set can be higher.
+
+| Formats | Rows × columns per file | Seconds | Peak MiB | Result |
+| --- | ---: | ---: | ---: | --- |
+| CSV / CSV | 1,000 × 4 | 1.053 | 13.45 | +1, one exception |
+| XLSX / XLSX | 1,000 × 4 | 1.318 | 13.44 | +1, one exception |
+| CSV / XLSX | 24 × 64 | 0.088 | 1.86 | +1, one exception |
+| Sparse XLSX / XLSX | 60 × 128 | 0.171 | 2.53 | +1, one exception |
+| CSV / XLSX with a blank interior row | 3 × 4 | 0.003 | 0.26 | Both readers stopped at File B, Ledger row 3 |
+
+Each valid case verifies totals, the exact exception key, all HTML finding
+keys, workbook summary counts and every ordered source field after reopening
+the workbook. File B is reversed to distinguish worksheet position from key
+order. A rejected input must stop before reconciliation.
+
+Separate Streamlit AppTest runs exercised those five pairs through upload.
+The four valid pairs also completed mapping, Run, report verification, note
+saving and review restoration. The invalid upload offered no downloads.
+
+One Windows AppTest process then replaced both uploads three times. It ran
+4,000 × 4 CSVs, 4,000 × 4 workbooks, 250 × 128 sparse workbooks and the
+first CSV pair again. Each run verified both reports and restored a saved
+note. Old results and downloads disappeared on replacement. The process
+started at 74.74 MiB after imports and reached a peak working set of
+202.77 MiB, including fixture generation and report read-back. This
+measurement excludes a browser. For both report formats, an explicit
+Streamlit rerun during export preserved the review and the other report,
+published no partial download and allowed a manual retry.
+
+### Input and export limits
+
+- **Workbooks.** One 1,000 × 128 dense sheet occupied 623,517 bytes on disk
+  and 7,392,132 bytes uncompressed. A 2,000 × 128 sheet with just three
+  populated fields per row occupied 44,457 bytes and 338,507 bytes respectively.
+  Holding discovery and ingestion for two such sparse files peaked at 19.56 MiB.
+  Limit the width times populated data rows to **2,097,152** per sheet,
+  enough for two columns across Excel's full height. At the dense example's
+  average size, this many cells would take about 116 MiB of XML. Allow
+  **256 MiB** of declared uncompressed data across the workbook for other
+  parts and variation in field length. An accepted pair can still exceed memory or report limits.
+- **Physical rows.** Inspect coordinates before openpyxl can collapse duplicate
+  cells or skip repeated rows. The read-only parser adapter depends on
+  openpyxl internals. Rerun the XLSX and historical upgrade suites on each
+  dependency update. The tests include a format-only cell at XFD1048576,
+  an invalid shared-string index and a repeated amount at B3.
+- **Profiles.** Tagged examples used 244–596 bytes. A synthetic 16,384-column
+  v5 profile with two keys and 32-character multilingual headings took
+  6,160,918 bytes. The **8 MiB** budget permits that case. A valid mapping
+  can still run when its canonical download would exceed the budget.
+- **Review JSON.** For 1,024 reviews with the same 8,192-byte note, peak
+  traced allocations during export fell from 64.78 to 8.24 MiB in separate
+  processes. The 8,459,475 output bytes matched exactly. With the limit
+  temporarily reduced to 1 MiB, rejection peaked at 1.14 MiB. The normal
+  limit remains **64 MiB**.
+
 ## Before a release candidate
 
 1. **Approve the compatibility boundary.** Review the proposed rules and
@@ -34,12 +102,9 @@ also succeeds. It cannot re-create a resumable session.
    Python callers or explicitly decide whether mixed widths should fail
    earlier. The app always pairs columns. Without normalization the Python
    engine can accept unequal tuple widths that cannot share a report mapping.
-2. **Complete reliability checks.** Exercise wide, long and sparse synthetic
-   worksheets and CSVs through upload, discovery, reconciliation and export.
-   Record peak memory and failure behavior on a named target machine. Review
-   workbook expansion, extreme worksheet dimensions, oversized profiles and
-   interrupted exports. Define rejection limits from observations. Existing
-   synthetic engine benchmarks alone do not establish end-to-end capacity.
+2. **Complete reliability checks.** Confirm the proposed input limits on
+   representative workloads. Include browser memory and a real interruption
+   during report preparation. Verify retry behavior, notes and downloads.
 3. **Exercise actual upgrade and install paths.** Use the candidate in a clean
    environment, including Windows. Run the [browser checklist](../README.md#manual-browser-release-acceptance)
    and the mixed-file restore. Check the wide-file notice, download contents,

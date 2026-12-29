@@ -1164,7 +1164,7 @@ def _profile_controls(columns_a: tuple[str, ...], columns_b: tuple[str, ...]) ->
     st.caption(
         "Reuse column mappings, secondary comparisons, amount tolerance, reconciliation mode, "
         "and key normalization "
-        "with a local JSON profile. "
+        "with a local JSON profile (up to 8 MiB). "
         "Profiles contain no uploaded records or reconciliation results."
     )
     upload = st.file_uploader("Mapping profile JSON", type=["json"], key="profile_upload")
@@ -2683,19 +2683,24 @@ def _show_run(
             on_click=_request_run,
         )
         if not problem and amount_tolerance is not None:
-            st.download_button(
-                "Download mapping profile",
-                data=export_mapping_profile(
+            try:
+                profile_json = export_mapping_profile(
                     mapping,
                     amount_tolerance=amount_tolerance,
                     reconciliation_mode=mode,
                     key_normalization=key_normalization,
-                ),
-                file_name="tallydiff_profile.json",
-                mime="application/json",
-                key="download_profile",
-                on_click="ignore",
-            )
+                )
+            except ProfileError as exc:
+                st.warning(f"Mapping profile download unavailable. {exc}")
+            else:
+                st.download_button(
+                    "Download mapping profile",
+                    data=profile_json,
+                    file_name="tallydiff_profile.json",
+                    mime="application/json",
+                    key="download_profile",
+                    on_click="ignore",
+                )
     with results:
         if run and problem is None and amount_tolerance is not None:
             # A tab change can interrupt a long same-configuration run. Keep its

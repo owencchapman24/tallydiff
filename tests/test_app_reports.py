@@ -5,6 +5,7 @@ from hashlib import sha256
 from io import BytesIO
 
 import pytest
+import streamlit as st
 from openpyxl import load_workbook
 from test_app import _exception_table, _simple_mapping, _uploaded_app, _worksheet
 from test_app_review import _save_note, _select, _widget
@@ -199,6 +200,39 @@ def test_annotations_are_opt_in_committed_and_invalidated_by_edits_and_import(do
     assert b"Imported 0" not in _report(app, downloads, "html")
     app.button(key="run").click().run()
     _no_prepared_reports(app)
+
+
+@pytest.mark.parametrize("kind,other", [("xlsx", "html"), ("html", "xlsx")])
+def test_interrupted_export_preserves_review_and_requires_explicit_retry(
+    kind, other, monkeypatch, downloads
+):
+    app = _run_app()
+    _select(app)
+    _save_note(app, "Saved before interruption")
+    app.toggle(key=ui._REPORT_ANNOTATIONS_KEY).set_value(True).run()
+    review = _prepare(app)
+    ready = _report(app, downloads, other)
+    attempts = []
+    exporter = getattr(tallydiff, f"export_report_{kind}")
+
+    def interrupt_once(report):
+        attempts.append(report)
+        if len(attempts) == 1:
+            st.rerun()
+        return exporter(report)
+
+    monkeypatch.setattr(tallydiff, f"export_report_{kind}", interrupt_once)
+    app.button(key=f"review_prepare_{kind}").click().run()
+    assert not app.exception and not app.error
+    assert app.button(key=f"review_prepare_{kind}")
+    assert f"_review_report_{kind}" not in app.session_state
+    assert f"Download {kind.upper()}" not in downloads
+    assert downloads[f"Download {other.upper()}"]["data"] is ready
+    assert app.session_state[ui._REVIEW_PREPARED_KEY] is review
+    assert _widget(app, "Analyst note").value == "Saved before interruption"
+    assert len(attempts) == 1
+    assert _report(app, downloads, kind)
+    assert len(attempts) == 2
 
 
 def test_bounded_workbook_failure_leaves_review_csv_and_html_available(monkeypatch, downloads):

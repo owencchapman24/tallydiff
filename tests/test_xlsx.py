@@ -22,6 +22,7 @@ from tallydiff import (
     load_mapping_profile,
     reconcile,
 )
+from tallydiff.discovery import discover_xlsx
 
 
 def ingest(data, **kwargs):
@@ -240,6 +241,191 @@ def test_trailing_formatted_rows_and_columns_ignored(xlsx_bytes):
     data = xlsx_bytes({"Data": [["id", "amount"], ["INV", 1]]}, configure=format_trailing)
     assert inspect_xlsx_columns(data, source=Source.A, worksheet="Data") == ("id", "amount")
     assert [row.source_row for row in ingest(data)] == [2]
+
+
+@pytest.mark.parametrize(
+    "original,replacement,reason,number",
+    [
+        (b'<row r="3">', b'<row r="2">', "row numbers", 2),
+        (b'<row r="3">', b'<row r="1">', "row numbers", 1),
+        (b'<row r="3">', b'<row r="1048577">', "row numbers", 1048577),
+        (b'r="B3"', b'r="B4"', "cell reference", 3),
+        (b'r="B3"', b'r="XFE3"', "cell columns", 3),
+        (
+            b"</v></c></row></sheetData>",
+            b'</v></c><c r="B3" t="n"><v>100</v></c></row></sheetData>',
+            "cell columns",
+            3,
+        ),
+        (b'r="A3"', b'r="C3"', "cell columns", 3),
+    ],
+)
+def test_ambiguous_coordinates_fail_both_reads(xlsx_bytes, original, replacement, reason, number):
+    data = xlsx_bytes({"Data": [["id", "amount"], ["A", 1], ["B", 2]]})
+    broken = rewrite_xml(
+        data, "xl/worksheets/sheet1.xml", lambda xml: xml.replace(original, replacement)
+    )
+    assert inspect_xlsx_columns(broken, source=Source.B, worksheet="Data") == ("id", "amount")
+    for read in (ingest, lambda data: discover_xlsx(data, source=Source.B, worksheet="Data")):
+        with pytest.raises(IngestionError, match=reason) as error:
+            read(broken)
+        assert error.value.source is Source.B
+        assert error.value.worksheet == "Data"
+        assert error.value.source_row == number
+
+
+def test_duplicate_header_coordinate_cannot_hide_a_column(xlsx_bytes):
+    data = xlsx_bytes({"Data": [["id", "amount"]]})
+    data = rewrite_xml(
+        data, "xl/worksheets/sheet1.xml", lambda xml: xml.replace(b'r="B1"', b'r="A1"')
+    )
+    with pytest.raises(IngestionError, match="cell columns") as error:
+        inspect_xlsx_columns(data, source=Source.B, worksheet="Data")
+    assert error.value.source_row == 1
+
+
+def test_extreme_trailing_formatting_uses_only_physical_rows(xlsx_bytes):
+    import tallydiff.xlsx as module
+
+    data = xlsx_bytes(
+        {"Data": [["id", "amount"], ["A", 1]]},
+        configure=lambda book: setattr(book["Data"]["XFD1048576"], "number_format", "0.00"),
+    )
+    with module._open(data, Source.B) as book:
+        physical = module._iter_rows(book["Data"], Source.B, "Data")
+        assert [index for index, _ in physical] == [1, 2, 1_048_576]
+    assert [r.source_row for r in ingest(data)] == [2]
+    assert discover_xlsx(data, source=Source.B, worksheet="Data").profile.row_count == 1
+
+
+def test_sparse_data_gap_reports_first_missing_row(xlsx_bytes):
+    data = xlsx_bytes({"Data": [["id", "amount"], ["A", 1]]})
+    data = rewrite_xml(
+        data,
+        "xl/worksheets/sheet1.xml",
+        lambda xml: xml.replace(
+            b"</sheetData>", b'<row r="1048576"><c r="B1048576"><v>2</v></c></row></sheetData>'
+        ),
+    )
+    with pytest.raises(IngestionError, match="blank interior") as error:
+        ingest(data)
+    assert error.value.source_row == 3
+
+
+def test_implicit_coordinates_keep_real_row_numbers(xlsx_bytes):
+    data = xlsx_bytes({"Data": [["id", "amount"], ["A", 1], ["B", 2]]})
+    data = rewrite_xml(
+        data,
+        "xl/worksheets/sheet1.xml",
+        lambda xml: xml.replace(b' r="3"', b"").replace(b' r="B3"', b""),
+    )
+    assert [(r.source_row, r.amount) for r in ingest(data)] == [(2, 1), (3, 2)]
+
+
+def test_package_limit_is_inclusive_and_counts_unselected_sheets_before_reading(
+    xlsx_bytes, monkeypatch
+):
+    import tallydiff.xlsx as module
+
+    data = xlsx_bytes({"Data": [["id", "amount"], ["A", 1]], "Other": [["memo"], ["a" * 5000]]})
+    with ZipFile(BytesIO(data)) as archive:
+        size = sum(part.file_size for part in archive.infolist())
+    assert size > len(data)
+    monkeypatch.setattr(module, "_MAX_XLSX_UNPACKED_BYTES", size)
+    assert ingest(data)[0].key == ("A",)
+
+    monkeypatch.setattr(module, "_MAX_XLSX_UNPACKED_BYTES", size - 1)
+    monkeypatch.setattr(ZipFile, "open", lambda *args, **kwargs: pytest.fail("read before limit"))
+    with pytest.raises(IngestionError, match="uncompressed") as error:
+        ingest(data)
+    assert error.value.source is Source.B and error.value.worksheet == "Data"
+    with pytest.raises(IngestionError, match="uncompressed"):
+        inspect_xlsx_sheets(data, source=Source.A)
+
+
+def test_duplicate_zip_part_is_rejected_before_header_inspection(xlsx_bytes):
+    data = BytesIO(xlsx_bytes({"Data": [["id", "amount"], ["A", 1]]}))
+    with ZipFile(data, "a") as archive, pytest.warns(UserWarning, match="Duplicate name"):
+        archive.writestr("xl/worksheets/sheet1.xml", b"")
+    with pytest.raises(IngestionError, match="duplicate XLSX package part"):
+        inspect_xlsx_sheets(data.getvalue(), source=Source.A)
+
+
+def test_sparse_sheet_budget_counts_missing_values_under_every_header(xlsx_bytes, monkeypatch):
+    import tallydiff.xlsx as module
+
+    data = xlsx_bytes(
+        {"Data": [["id", "amount", "memo"], ["A", 1], ["B", 2], []]},
+        configure=lambda book: setattr(book["Data"]["E500"], "number_format", "0.00"),
+    )
+    monkeypatch.setattr(module, "_MAX_XLSX_DATA_CELLS", 6)
+    assert len(ingest(data)) == 2
+    assert discover_xlsx(data, source=Source.B, worksheet="Data").profile.row_count == 2
+    monkeypatch.setattr(module, "_MAX_XLSX_DATA_CELLS", 5)
+    for read in (ingest, lambda data: discover_xlsx(data, source=Source.B, worksheet="Data")):
+        with pytest.raises(IngestionError, match="including blanks") as error:
+            read(data)
+        assert error.value.source_row == 3 and error.value.worksheet == "Data"
+
+
+def test_duplicate_worksheet_names_cannot_silently_select_the_first_sheet(xlsx_bytes):
+    data = xlsx_bytes({"Data": [["id", "amount"], ["A", 1]], "Else": [["id", "amount"], ["A", 2]]})
+    data = rewrite_xml(
+        data, "xl/workbook.xml", lambda xml: xml.replace(b'name="Else"', b'name="Data"')
+    )
+    with pytest.raises(IngestionError, match="duplicate worksheet name"):
+        inspect_xlsx_sheets(data, source=Source.B)
+    with pytest.raises(IngestionError, match="duplicate worksheet name"):
+        ingest(data)
+
+
+def test_invalid_late_worksheet_attributes_are_contextual(xlsx_bytes):
+    data = xlsx_bytes({"Data": [["id", "amount"], ["A", 1]]})
+    broken = rewrite_xml(
+        data,
+        "xl/worksheets/sheet1.xml",
+        lambda xml: xml.replace(b'<pageMargins left="0.75"', b'<pageMargins left="invalid"'),
+    )
+    with pytest.raises(IngestionError, match="could not read XLSX workbook") as error:
+        ingest(broken)
+    assert error.value.worksheet == "Data"
+
+
+def test_shared_string_index_cannot_wrap_around_to_another_amount(xlsx_bytes):
+    data = xlsx_bytes({"Data": [["id", "amount"], ["A", 1]]})
+    data = rewrite_xml(
+        data,
+        "[Content_Types].xml",
+        lambda xml: xml.replace(
+            b"</Types>",
+            b'<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.'
+            b'openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>',
+        ),
+    )
+    output = BytesIO(data)
+    with ZipFile(output, "a") as archive:
+        archive.writestr(
+            "xl/sharedStrings.xml",
+            b'<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            b"<si><t>100</t></si><si><t>200</t></si></sst>",
+        )
+
+    def with_index(index):
+        return rewrite_xml(
+            output.getvalue(),
+            "xl/worksheets/sheet1.xml",
+            lambda xml: xml.replace(
+                b'r="B2" t="n"><v>1</v>', b'r="B2" t="s"><v>' + str(index).encode() + b"</v>"
+            ),
+        )
+
+    assert ingest(with_index(0))[0].amount == 100
+    assert ingest(with_index(1))[0].amount == 200
+    for index in (-1, 2):
+        with pytest.raises(IngestionError, match="could not read XLSX workbook"):
+            discover_xlsx(with_index(index), source=Source.B, worksheet="Data")
+        with pytest.raises(IngestionError, match="could not read XLSX workbook"):
+            ingest(with_index(index))
 
 
 def test_interior_blank_row_rejected_but_no_partial_records_returned(xlsx_bytes):

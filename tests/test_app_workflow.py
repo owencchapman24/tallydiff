@@ -14,9 +14,11 @@ from test_app import (
 )
 from test_app_review import _select, _widget
 from test_app_review_persistence import _apply, _prepare
+from test_xlsx import rewrite_xml
 
 import tallydiff
 import tallydiff.app as ui
+import tallydiff.profiles as profiles
 from tallydiff import Source
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,6 +54,68 @@ def test_released_review_requires_the_original_sheet_and_restores_exact_notes():
     _select(app, 1)
     assert _widget(app, "Analyst note").value == "Check Ops vs Support.\nContact Renée."
     assert _prepare(app).session_json == session
+
+
+def test_oversized_profile_preserves_mapping_run_and_downloads(monkeypatch):
+    app = _uploaded_app(b"id,amount\nX,2\n", b"id,amount\nX,3\n")
+    _simple_mapping(app)
+    profile = profiles.export_mapping_profile(
+        tallydiff.ColumnMapping((("id", "id"),), "amount", "amount")
+    )
+    with monkeypatch.context() as limits:
+        limits.setattr(profiles, "_MAX_PROFILE_BYTES", len(profile) - 1)
+        app.file_uploader(key="profile_upload").set_value(
+            ("profile.json", profile, "application/json")
+        ).run()
+        app.button(key="apply_profile").click().run()
+        assert any("Mapping profile input exceeds" in e.value for e in app.error)
+        assert any("Mapping profile download unavailable" in w.value for w in app.warning)
+        assert not app.button(key="run").disabled
+        app.button(key="run").click().run()
+        assert not app.exception
+        result = app.session_state.completed[1]
+        assert result.control_difference == -1
+        labels = {button.label for button in app.download_button}
+        assert "Download mapping profile" not in labels
+        assert "Download exception report" in labels
+
+    app.run()
+    assert not app.exception and app.download_button(key="download_profile")
+    assert app.session_state.completed[1] == result
+
+
+def test_ambiguous_workbook_replacement_clears_old_downloads_and_can_recover(xlsx_bytes):
+    data = xlsx_bytes({"Data": [["id", "amount"], ["X", 4]]})
+    broken = rewrite_xml(
+        data, "xl/worksheets/sheet1.xml", lambda xml: xml.replace(b'r="B2"', b'r="A2"')
+    )
+    app = _uploaded_app(data, b"id,amount\nX,3\n", name_a="ledger.xlsx")
+    _simple_mapping(app)
+    app.button(key="run").click().run()
+    app.button(key="review_prepare_html").click().run()
+    assert app.download_button(key="review_download_html")
+
+    def replace_upload(contents):
+        app.file_uploader(key="upload_A").set_value(
+            (
+                "ledger.xlsx",
+                contents,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        ).run()
+        assert not app.exception
+        assert not app.metric and not app.download_button
+        assert "completed" not in app.session_state
+        assert "_review_report_html" not in app.session_state
+
+    replace_upload(broken)
+    assert any("worksheet row 2" in e.value and "cell columns" in e.value for e in app.error)
+    assert "_discovery_source_A" not in app.session_state
+    replace_upload(data)
+    assert not app.error
+    _simple_mapping(app)
+    app.button(key="run").click().run()
+    assert app.session_state.completed[1].control_difference == 1
 
 
 def test_entering_sample_mode_drops_cached_workbook_bytes(xlsx_bytes):

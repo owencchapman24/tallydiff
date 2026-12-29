@@ -19,6 +19,7 @@ PACKAGE_MODULES = frozenset(
         "__init__",
         "__main__",
         "_decimal",
+        "_json_limits",
         "amounts",
         "app",
         "configuration",

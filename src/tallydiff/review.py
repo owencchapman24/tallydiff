@@ -2,13 +2,16 @@
 
 import hashlib
 import json
+from collections.abc import Iterator
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
+from io import BytesIO
 from types import MappingProxyType
 from typing import Literal
 
 from tallydiff._decimal import sum_decimals
+from tallydiff._json_limits import exceeds_json_depth, utf8_size
 from tallydiff.configuration import ColumnMapping, ComparisonFieldMapping
 from tallydiff.models import (
     EXACT_UNIQUE_ONE_TO_MANY_POLICY,
@@ -32,6 +35,7 @@ _SESSION_FORMAT = "tallydiff-review-session"
 _SESSION_VERSION = 1
 _FINGERPRINT_ALGORITHM = "sha256:tallydiff-review-binding-v1"
 _MAX_SESSION_BYTES = 64 * 1024 * 1024
+_TEXT_CHUNK_CHARS = 16_384
 _MAX_JSON_DEPTH = 8
 _MAX_INTEGER_CHARS = 32
 _SESSION_FIELDS = frozenset(
@@ -112,7 +116,7 @@ class FindingReview:
             raise TypeError("matching_key must be a tuple of strings")
         if not self.matching_key:
             raise ValueError("matching_key must contain at least one component")
-        if any(not component.strip() for component in self.matching_key):
+        if any(not component or component.isspace() for component in self.matching_key):
             raise ValueError("matching_key components must not be blank")
         if not isinstance(self.disposition, ReviewDisposition):
             raise TypeError("disposition must be a ReviewDisposition enum member")
@@ -127,11 +131,11 @@ def _require(condition: bool, message: str) -> None:
 def _text(value: object, label: str, *, nonblank: bool = False) -> None:
     _require(isinstance(value, str), f"{label} must be a string")
     try:
-        value.encode("utf-8")
+        utf8_size(value)
     except UnicodeEncodeError:
         raise ReviewSessionError(f"{label} must be UTF-8 encodable") from None
     if nonblank:
-        _require(bool(value.strip()), f"{label} must be nonblank")
+        _require(bool(value) and not value.isspace(), f"{label} must be nonblank")
 
 
 def _key(value: object, label: str, arity: int | None = None) -> None:
@@ -707,36 +711,65 @@ def _session_fingerprint(value: object) -> None:
     )
 
 
+def _session_json_value(value: object) -> bytes:
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode(
+        "utf-8"
+    )
+
+
+def _session_json_chunks(session: ReviewSession) -> Iterator[bytes]:
+    """Emit compact v1 JSON in field order, bounding even one unusually long key."""
+
+    header = {
+        "format": _SESSION_FORMAT,
+        "version": _SESSION_VERSION,
+        "fingerprint_algorithm": _FINGERPRINT_ALGORITHM,
+        "result_fingerprint": session.binding.result_fingerprint,
+    }
+    yield _session_json_value(header)[:-1]
+    yield b',"reviews":['
+    for index, review in enumerate(session.reviews):
+        if index:
+            yield b","
+        yield b'{"matching_key":['
+        for position, component in enumerate(review.matching_key):
+            if position:
+                yield b","
+            if len(component) <= _TEXT_CHUNK_CHARS:
+                yield _session_json_value(component)
+            else:
+                # JSON escapes apply to individual code points. Keep just one
+                # pair of quotes around the independently escaped slices.
+                yield b'"'
+                for start in range(0, len(component), _TEXT_CHUNK_CHARS):
+                    piece = component[start : start + _TEXT_CHUNK_CHARS]
+                    yield _session_json_value(piece)[1:-1]
+                yield b'"'
+        yield b'],"disposition":'
+        yield _session_json_value(review.disposition.value)
+        yield b',"note":'
+        yield _session_json_value(review.note)
+        yield b"}"
+    yield b"]}\n"
+
+
 def export_review_session(session: ReviewSession) -> bytes:
     """Return a complete canonical v1 UTF-8 JSON snapshot without writing files."""
 
     if not isinstance(session, ReviewSession):
         raise TypeError("session must be a ReviewSession")
+    # Validate the full population first. A size-only failure allows the app
+    # to offer a reviewed CSV, which must never mask a later invalid entry.
     _model_invariants(session, ReviewSession, "review session")
     _session_fingerprint(session.binding.result_fingerprint)
-    reviews = []
     for index, review in enumerate(session.reviews, start=1):
         _key(review.matching_key, f"review {index} matching_key")
-        reviews.append(
-            {
-                "matching_key": list(review.matching_key),
-                "disposition": review.disposition.value,
-                "note": review.note,
-            }
-        )
-    document = {
-        "format": _SESSION_FORMAT,
-        "version": _SESSION_VERSION,
-        "fingerprint_algorithm": _FINGERPRINT_ALGORITHM,
-        "result_fingerprint": session.binding.result_fingerprint,
-        "reviews": reviews,
-    }
-    data = (
-        json.dumps(document, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n"
-    ).encode("utf-8")
-    if len(data) > _MAX_SESSION_BYTES:
-        raise _ReviewExportTooLarge("review session export exceeds the byte-size limit")
-    return data
+    with BytesIO() as output:
+        for chunk in _session_json_chunks(session):
+            if output.tell() + len(chunk) > _MAX_SESSION_BYTES:
+                raise _ReviewExportTooLarge("review session export exceeds the byte-size limit")
+            output.write(chunk)
+        return output.getvalue()
 
 
 def _session_text(data: bytes | str) -> str:
@@ -750,7 +783,7 @@ def _session_text(data: bytes | str) -> str:
             raise ReviewSessionError("review session must contain valid UTF-8") from None
     elif isinstance(data, str):
         try:
-            size = len(data.encode("utf-8"))
+            size = utf8_size(data, stop_after=_MAX_SESSION_BYTES)
         except UnicodeEncodeError:
             raise ReviewSessionError("review session text must be UTF-8 encodable") from None
         _require(size <= _MAX_SESSION_BYTES, "review session input exceeds the byte-size limit")
@@ -758,31 +791,6 @@ def _session_text(data: bytes | str) -> str:
     else:
         raise TypeError("data must be bytes or str")
     return text.removeprefix("\ufeff")
-
-
-def _session_depth(text: str) -> None:
-    """Bound container depth while leaving malformed syntax to the JSON parser."""
-
-    depth = 0
-    in_string = False
-    escaped = False
-    for character in text:
-        if in_string:
-            if escaped:
-                escaped = False
-            elif character == "\\":
-                escaped = True
-            elif character == '"':
-                in_string = False
-        elif character == '"':
-            in_string = True
-        elif character in "[{":
-            depth += 1
-            _require(
-                depth <= _MAX_JSON_DEPTH, "review session JSON exceeds the nesting-depth limit"
-            )
-        elif character in "]}":
-            depth -= 1
 
 
 def _unique_session_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -843,7 +851,10 @@ def load_review_session(data: bytes | str, *, binding: ReviewBinding) -> ReviewS
     if not isinstance(binding, ReviewBinding):
         raise TypeError("binding must be a ReviewBinding")
     text = _session_text(data)
-    _session_depth(text)
+    _require(
+        not exceeds_json_depth(text, _MAX_JSON_DEPTH),
+        "review session JSON exceeds the nesting-depth limit",
+    )
     try:
         document = json.loads(
             text,
