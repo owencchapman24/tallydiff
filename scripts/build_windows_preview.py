@@ -29,14 +29,18 @@ def _preview_bytes(dist_dir: Path, project_root: Path) -> bytes:
     # Use the exact bytes compared with the checkout. Never walk a user's
     # project or sample directory to decide what to put in the ZIP.
     _, source = verified_release_files(dist_dir, project_root=project_root)
+    guide = _windows_text(source[GUIDE])
     files = {
         START: _windows_text(source[START]),
-        "Read me first.txt": _windows_text(source[GUIDE]),
+        "Read me first.txt": guide,
+        # The project build reads README.md. The repository README links to
+        # screenshots and reference guides that aren't part of this ZIP.
+        "app/README.md": guide,
     }
     for name in PROJECT_FILES:
         if name.startswith("sample_data/"):
             files[name] = source[name]
-    for name in ("pyproject.toml", "uv.lock", "README.md", ".streamlit/config.toml"):
+    for name in ("pyproject.toml", "uv.lock", ".streamlit/config.toml"):
         files[f"app/{name}"] = source[name]
     for module in PACKAGE_MODULES:
         files[f"app/src/{module}"] = source[f"src/{module}"]

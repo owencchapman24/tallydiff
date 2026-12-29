@@ -136,8 +136,10 @@ def test_preview_contains_only_the_user_files_and_locked_runtime(release):
     project, dist, _, source = release
     (project / "sample_data/private.csv").write_bytes(b"local export")
     (project / "review.json").write_bytes(b"local annotations")
-    for name in ("Start TallyDiff.cmd", "docs/windows-quick-start.txt"):
-        data = b"first\r\nsecond\n"
+    for name, data in (
+        ("Start TallyDiff.cmd", b"@echo off\r\necho TallyDiff\n"),
+        ("docs/windows-quick-start.txt", b"Quick start\nSecond line\r\n"),
+    ):
         source[f"{PACKAGE}/{name}"] = data
         (project / name).write_bytes(data)
     write_archives(release)
@@ -163,8 +165,10 @@ def test_preview_contains_only_the_user_files_and_locked_runtime(release):
         assert archive.namelist() == sorted(f"TallyDiff/{name}" for name in expected)
         for name in expected:
             content = archive.read(f"TallyDiff/{name}")
-            if name in ("Start TallyDiff.cmd", "Read me first.txt"):
-                assert content == b"first\r\nsecond\r\n"
+            if name == "Start TallyDiff.cmd":
+                assert content == b"@echo off\r\necho TallyDiff\r\n"
+            elif name in ("Read me first.txt", "app/README.md"):
+                assert content == b"Quick start\r\nSecond line\r\n"
             else:
                 assert content == source[f"{PACKAGE}/{name.removeprefix('app/')}"]
     build_preview(dist, project_root=project)

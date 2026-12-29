@@ -4,7 +4,7 @@ Both examples finish with a zero net difference. Try them to see how the
 columns you compare and the way you handle repeated keys affect the review.
 All CSV files in [sample_data](../sample_data/) contain synthetic records.
 For an example with a **+245** difference, see the
-[original sample workflow](../README.md#sample-workflow).
+[built-in sample workflow](../README.md#sample-workflow).
 
 [Start TallyDiff](launcher.md) and open a fresh browser tab for each example.
 Use the tables below as a guide as you move through the tabs.
@@ -41,6 +41,9 @@ Use the tables below as a guide as you move through the tabs.
    to investigate before assigning the charge.
 
 ## 2. Did two receipts pay one invoice?
+
+Read the [analyst's case study](case-study.md) to see the evidence and
+the handoff to Treasury, or repeat the investigation below.
 
 Upload the second pair and leave secondary comparisons empty.
 

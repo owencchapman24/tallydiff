@@ -12,7 +12,7 @@ copy of the earlier application or its tagged source until you have checked
 your review in the new version. A reviewed CSV is a readable backup of
 annotations. Only the JSON can reapply them in TallyDiff.
 
-The development reader checks [workbook size and structure](../README.md#xlsx-worksheet-and-cell-policies)
+The development reader checks [workbook size and structure](reference.md#xlsx-worksheet-and-cell-policies)
 before accepting the original inputs. An earlier version could skip a repeated
 row or use the last of two cells at the same address. For example, two amounts
 of 2 and 100 stored at B3 could be read as 100. Such a worksheet now fails
@@ -73,7 +73,7 @@ manually in the new run. Keep both copies.
 | Output | Proposed compatibility boundary for 1.x |
 | --- | --- |
 | Exception CSV and reviewed CSV | Retain the documented field order and meaning for each mode and optional comparison configuration. The reviewed CSV adds disposition and note columns. |
-| XLSX format 1 | Preserve [sheet names, order, headings and value encodings](../README.md#xlsx-reporting), including decimal text, JSON fields and the optional review sheet. |
+| XLSX format 1 | Preserve [sheet names, order, headings and value encodings](python-api.md#xlsx-reporting), including decimal text, JSON fields and the optional review sheet. |
 | HTML format 1 | Preserve an offline summary of the complete result. Presentation, wording and HTML structure may change. |
 
 Use the workbook format version on **Summary** when reading a workbook
@@ -96,7 +96,7 @@ change without a schema change. Reports cannot restore a session.
 
 ## Reproduce the upgrade check
 
-Run `uv run --locked pytest tests/test_release_compatibility.py`. The same
+Run `uv run --locked --python 3.14 pytest tests/test_release_compatibility.py`. The same
 test runs with the installed wheel in CI. For a manual check use the
 [synthetic fixtures](../tests/fixtures/upgrade/) as follows.
 

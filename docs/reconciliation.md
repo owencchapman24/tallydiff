@@ -6,7 +6,7 @@ finding with a financial category and a separate flag for required review.
 ## What enters a run
 
 Select one table per file, ordered key pairs and one amount column per side.
-Discovery suggestions require explicit adoption. [File ingestion](../README.md#supported-inputs)
+Discovery suggestions require explicit adoption. [File ingestion](reference.md#supported-inputs)
 trims text keys and reads XLSX cell values. Numeric `101` displayed as
 `00101` gives key `101`. Invalid required values and selected XLSX formulas
 or errors block the run.

@@ -8,16 +8,17 @@
    Choose a new, empty folder where you can save files.
 2. Open the extracted folder and double-click **Start TallyDiff.cmd**.
    Windows may hide the `.cmd` extension. Keep the other files and folders
-   beside the launcher. The Windows preview includes **Read me first.txt**
-   and keeps the application files under **app**.
+   beside the launcher. Only **TallyDiff-Windows-preview.zip** includes
+   **Read me first.txt** and an **app** folder. In the development branch
+   ZIP, the launcher sits beside **uv.lock**.
 3. If TallyDiff needs **uv**, the tool that sets up Python and the required
    packages, you can press **Y** to install it through Windows Package Manager.
    Press **N** to stop. If Windows Package Manager is unavailable, follow
    [the uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)
    or ask your IT team to install uv. Reopen the launcher if prompted.
 4. Allow time for the first download. The launcher chooses Python 3.12–3.14
-   so it can use a prebuilt Windows package for PyArrow. Keep the window open. When the app is
-   ready, your browser should open automatically. If it stays closed, open
+   so it can use a prebuilt Windows package for PyArrow. Keep the window open.
+   When the app is ready, your browser should open automatically. If it stays closed, open
    the local address printed in the window.
 
 ### Try the example and save your work
@@ -74,12 +75,13 @@ With [uv](https://docs.astral.sh/uv/) installed, run this command in the folder
 containing `pyproject.toml`.
 
 ```sh
-uv run --locked tallydiff
+uv run --locked --python 3.14 tallydiff
 ```
 
 The first run may download Python and the locked dependencies. The project
-requires Python 3.12 or newer. You can use the same command on subsequent runs.
-The equivalent module command is `uv run --locked python -m tallydiff`.
+requires Python 3.12 or newer. These instructions select 3.14 to use a tested
+version. You can use the same command on subsequent runs.
+The equivalent module command is `uv run --locked --python 3.14 python -m tallydiff`.
 
 In the development preview, add `--open-browser` to either command for
 automatic opening. With this option the launcher chooses another local port
@@ -113,8 +115,9 @@ Python interpreter where you installed the package.
 For the default terminal command, open <http://127.0.0.1:8501> when the
 URL appears. If you chose another port, use the printed address. Keep the
 terminal open while you work. Try **Files → Try sample files** first.
-On **Mapping**, pair **Vendor ID** with **Supplier** and **Invoice Number**
-with **Invoice Ref**. Choose **Invoice Amount** and **Gross Amount**.
+On **Mapping**, pair **Vendor ID** with **Supplier**. Click **+ Add key field**
+and pair **Invoice Number** with **Invoice Ref**. Choose **Invoice Amount**
+and **Gross Amount** as the amount columns.
 Keep the defaults on **Run** and select **Run reconciliation**. Expect
 **+245** and **three exceptions**. This sample is built into the wheel.
 The additional [synthetic examples](demo.md) use CSVs from the source archive.
@@ -132,7 +135,7 @@ leaves the server running.
 ## Troubleshooting
 
 - **Port already in use.** Stop the previous server or choose another available
-  port with `uv run --locked python -m tallydiff --port 8502`. For an installed
+  port with `uv run --locked --python 3.14 tallydiff --port 8502`. For an installed
   wheel, use `python -m tallydiff --port 8502`. Open <http://127.0.0.1:8502>.
 - **PyArrow build error on Windows.** Extract the latest preview in a new
   folder and double-click the launcher. For a source checkout, use

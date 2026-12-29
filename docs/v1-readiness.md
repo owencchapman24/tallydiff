@@ -135,12 +135,23 @@ The built-in example offers a single explicit mapping choice. Uploaded
 records still require manual choices or a deliberately applied suggestion
 or profile.
 
-On Windows, the preview source archive started with an empty package cache
-and an isolated Python installation directory. With uv already available,
-it downloaded Python 3.14.8 and installed 40 packages. The WinGet prompt
-and failure paths used stand-ins. A browser handler captured the launch
-address, and headless Chrome and Edge opened it. This leaves the system
-installer and default browser association to check on a fresh Windows PC.
+In [CI run 103](https://github.com/owencchapman24/tallydiff/actions/runs/52522406878/job/162494898068),
+the launcher installed uv through WinGet on a disposable Windows Server 2025
+runner. The test hid the build tools from the launcher, used empty package
+and Python directories, and observed the default browser (Edge) connect to
+the app. Python 3.14.11 ran the built-in example with **+245** and **three
+exceptions**. A separate test verified an offline restart with port 8501 busy.
+The launcher requests Python 3.12–3.14 because the locked PyArrow version
+lacks a Windows wheel for Python 3.15.
+
+On Windows 11, a fresh extraction of the same ZIP (verified by SHA-256)
+used an isolated copy of uv, downloaded Python 3.14.11 and installed 40
+packages. Headless Chrome and Edge opened the captured local address.
+Both restored byte-identical review JSON in a fresh session and exported
+the note to CSV, HTML and XLSX. Chrome also rejected a mismatched session
+without altering the current review. These checks cover the build at
+`2061a82`. Repeat the interactive first run on a clean Windows 11 desktop
+for the release candidate, including Explorer extraction and any OS prompts.
 
 During setup, the Mapping tab could appear several seconds before its
 controls. Files now displays a progress message until those controls are
@@ -189,15 +200,15 @@ reviewed CSV and annotated reports.
    representative workloads. Include browser memory and a real interruption
    during report preparation. Verify retry behavior, notes and downloads.
 3. **Exercise actual upgrade and install paths.** Use the candidate in a clean
-   environment, including Windows. Run the [browser checklist](../README.md#manual-browser-release-acceptance)
+   environment, including Windows. Run the [browser checklist](development.md#manual-browser-release-acceptance)
    and the mixed-file restore. Check the wide-file notice, download contents,
    report reuse after edits and a failed restore without loss of current notes.
    Test the wheel with the dependency versions users will obtain or distribute
    tested constraints. The locked environment covers only one set of versions.
-4. **Finish the demonstration.** Replace the historical screenshot. Show the
-   built-in +245 case and one [balanced example](demo.md) through evidence,
-   saved review, reopening and export. Put the user workflow first in the README
-   and move detailed developer reference material into linked guides.
+4. **Check the demonstration against the candidate.** Follow the
+   [invoice walkthrough](tallydiff-walkthrough.gif) and the
+   [balanced split-payment case](case-study.md). Confirm the screen labels,
+   source evidence, restored notes and annotated exports still match.
 5. **Resolve distribution choices.** The repository currently omits a license
    deliberately. Retain that choice unless the owner authorizes a change.
    Make the release contents and support scope explicit. A native installer
