@@ -8,9 +8,9 @@ Optional normalization handles known differences in
 key representation while preserving every original source row as evidence.
 Optional secondary fields compare additional evidence after keys are matched.
 
-**v0.9.0 release candidate** adds a guided workflow, offline HTML summaries, Excel
-workbooks, a built-in example and a local launcher. The last tagged version
-is **v0.8.0**. This branch keeps the same reconciliation rules.
+**TallyDiff v0.9.0** adds a guided workflow, offline HTML summaries, Excel
+workbooks, a built-in example and a local launcher. Reconciliation rules
+are unchanged from v0.8.0.
 
 [Quick start](#quick-start) · [Try an example](#sample-workflow) ·
 [More demos](docs/demo.md) · [Choose a report](#reports-and-downloads)
