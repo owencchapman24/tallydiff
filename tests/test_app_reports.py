@@ -85,6 +85,59 @@ def test_identical_run_remounts_table_and_requires_report_opt_in_again():
     assert _widget(app, "Analyst note").value == "Keep on equivalent run"
 
 
+def test_result_links_follow_the_available_reports_and_review_controls():
+    app = _run_app()
+
+    def destinations():
+        return {
+            link
+            for link in ("#reports", "#exceptions", "#review-session", "#analyst-review")
+            if any(f"]({link})" in item.value for item in app.markdown)
+        }
+
+    assert destinations() == {"#reports", "#exceptions", "#review-session"}
+    _select(app)
+    assert "#analyst-review" in destinations()
+    assert any("Download review session" in item.value for item in app.caption)
+    app.text_input(key="amount_tolerance").set_value("0.03").run()
+    assert not app.exception and not destinations()
+
+
+def test_review_reminder_only_on_editable_steps_and_cleared_on_invalidation():
+    app = _run_app()
+
+    def reminders():
+        return [item.value for item in app.info if "clears your review" in item.value]
+
+    app.session_state.workflow = "Mapping"
+    app.run()
+    assert not reminders()
+    app.session_state.workflow = "Results"
+    app.run()
+    _select(app)
+    _save_note(app, "Keep the invoice copy.")
+    assert len(reminders()) == 3
+    assert all("Prepare review downloads" in message for message in reminders())
+    assert not any("clears your review" in item.value for item in app.tabs[3].info)
+    _save_note(app, "")
+    assert not reminders()
+    _save_note(app, "Keep the invoice copy.")
+    _prepare(app)
+    for step in ("Files", "Mapping", "Run"):
+        app.session_state.workflow = step
+        app.run()
+        assert len(reminders()) == 3 and "review session JSON" in reminders()[0]
+        active = next(tab for tab in app.tabs if tab.label == step)
+        assert any("clears your review" in item.value for item in active.info)
+        runtime = _assert_active(app)
+        assert (
+            runtime.reviews_by_key[runtime.binding.exception_keys[0]].note
+            == "Keep the invoice copy."
+        )
+    app.text_input(key="amount_tolerance").set_value("0.03").run()
+    assert not app.exception and "completed" not in app.session_state and not reminders()
+
+
 @pytest.mark.parametrize("rows", [b"", b"A,1.23\n", b"A,1.24\n"])
 def test_empty_clean_and_tolerated_runs_offer_both_reports_without_review(rows, downloads):
     header = b"id,amount\n"
@@ -94,6 +147,9 @@ def test_empty_clean_and_tolerated_runs_offer_both_reports_without_review(rows, 
     app.button(key="run").click().run()
     result = _assert_active(app).binding.result
     assert not result.exceptions
+    links = " ".join(item.value for item in app.markdown)
+    assert "](#reports)" in links
+    assert "](#exceptions)" not in links and "](#review-session)" not in links
     assert not any(t.key == ui._REPORT_ANNOTATIONS_KEY for t in app.toggle)
     _no_prepared_reports(app)
     html = _report(app, downloads, "html")

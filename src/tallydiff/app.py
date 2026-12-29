@@ -362,14 +362,17 @@ def _prepare_requested_review_downloads() -> None:
 
 def _show_review_persistence(runtime: _ReviewRuntimeState) -> DeltaGenerator:
     st.subheader("Review session", anchor="review-session")
-    st.caption(
-        "Review changes are kept in this session. Prepare review downloads saves the selected "
-        "note and includes all exceptions, even those hidden by filters."
-    )
+    prepared = _current_prepared_review_downloads(runtime)
+    if prepared is None:
+        st.caption(
+            "Review changes are kept in this session. To resume later, choose Prepare review "
+            "downloads, then Download review session. Keep the JSON and both original files."
+        )
     with st.expander("Resume a saved review", icon=":material/folder_open:"):
         st.caption(
-            "Use the same source data and settings. Applying the file replaces every "
-            "disposition and note, including unsaved edits. Uploading alone changes nothing."
+            "Run with the same files, worksheets and settings first. Upload your review JSON "
+            "here. Applying it replaces every disposition and note, including unsaved edits. "
+            "Uploading alone changes nothing."
         )
         upload = st.file_uploader(
             "Review session JSON",
@@ -392,7 +395,6 @@ def _show_review_persistence(runtime: _ReviewRuntimeState) -> DeltaGenerator:
     error = st.session_state.pop(_REVIEW_PREPARE_ERROR_KEY, None)
     if error is not None:
         st.error(error)
-    prepared = _current_prepared_review_downloads(runtime)
     if prepared is not None:
         # Native download clicks ignore reruns. AppTest may still request one;
         # keep its existing selection without invoking editors or regenerating bytes.
@@ -409,7 +411,9 @@ def _show_review_persistence(runtime: _ReviewRuntimeState) -> DeltaGenerator:
             )
             reviewed = st.container()
         else:
-            st.caption("Download the JSON to resume later or the CSV to share your review.")
+            st.caption(
+                "Ready to download. The JSON reopens your review. The CSV lists all exceptions."
+            )
             session, reviewed = st.columns(2)
             with session:
                 st.download_button(
@@ -603,7 +607,7 @@ def _show_analyst_review(finding: ReconciliationFinding, runtime: _ReviewRuntime
         st.session_state[note_key] = st.session_state.get(_REVIEW_NOTE_DRAFTS_KEY, {}).get(
             note_key, review.note
         )
-    st.subheader("Analyst review")
+    st.subheader("Analyst review", anchor="analyst-review")
     st.caption(
         "Analyst review does not change the reconciliation category, financial delta, "
         "secondary evidence, or inferred-correspondence status."
@@ -621,8 +625,9 @@ def _show_analyst_review(finding: ReconciliationFinding, runtime: _ReviewRuntime
         _review_widget_key("note_form", *scope), clear_on_submit=False, enter_to_submit=False
     ):
         st.caption(
-            "Dispositions update immediately. Use Save note or Prepare review downloads "
-            "before switching rows. Unsaved text stays out of reports."
+            "Dispositions update immediately. Save note keeps your text in this tab. "
+            "Prepare review downloads also saves the note and prepares the files. "
+            "Use either before switching rows. Unsaved text stays out of reports."
         )
         st.text_area("Analyst note", value=None, key=note_key)
         save, prepare = st.columns(2)
@@ -679,6 +684,9 @@ def _reset_mapping(*, reset_discovery: bool = True) -> None:
     _clear_result()
     if reset_discovery:
         _clear_discovery_ui()
+        # The previous Continue button does not represent the new files or sheet.
+        st.session_state.pop("to_mapping", None)
+        st.session_state.workflow = "Files"
         st.session_state.pop("_configuration_evidence", None)
         st.session_state.pop("_possible_key_differences", None)
     for key in list(st.session_state):
@@ -2218,7 +2226,17 @@ def _show_results(
         if review_state.binding.result is not result:
             raise ReviewSessionError("review runtime must own the displayed result")
         session = _ReviewRuntimeState.snapshot(review_state)
+    exceptions = result.exceptions
     st.header("4. Review results", anchor="results")
+    links = []
+    if exceptions:
+        links.append("[Inspect exceptions](#exceptions)")
+        if session is not None:
+            links.append("[Save or resume a review](#review-session)")
+    if session is not None and report_inputs is not None:
+        links.append("[Export reports](#reports)")
+    if links:
+        st.markdown(" · ".join(links))
     with st.expander("Configuration used for this reconciliation", icon=":material/tune:"):
         _show_result_configuration(result, mapping, name_a, name_b)
     a, b, difference = st.columns(3)
@@ -2253,7 +2271,6 @@ def _show_results(
             )
         )
 
-    exceptions = result.exceptions
     tolerated = result.tolerated_findings
     if not result.findings:
         st.info("Both files contain headers only; there are no data records to reconcile.")
@@ -2323,8 +2340,8 @@ def _show_results(
         )
         if prepare_control is not None:
             if has_note_editor:
-                prepare_control.caption(
-                    "Use Prepare review downloads beside the selected note below."
+                prepare_control.markdown(
+                    "Use Prepare review downloads beside the [selected note](#analyst-review)."
                 )
             else:
                 with prepare_control:
@@ -2362,6 +2379,10 @@ def _show_results(
 
 
 def _navigate(step: str) -> None:
+    # A file or worksheet change can share a rerun with the previous button.
+    # Its reset takes precedence regardless of callback order.
+    if step == "Mapping" and not st.session_state.get("to_mapping"):
+        return
     st.session_state.workflow = step
 
 
@@ -2404,15 +2425,6 @@ def _show_files() -> tuple[_Input | None, _Input | None]:
         file_a = _choose_file(Source.A, sample=sample)
     with right.container(border=True):
         file_b = _choose_file(Source.B, sample=sample)
-    if file_a is not None and file_b is not None:
-        st.button(
-            "Continue to mapping",
-            key="to_mapping",
-            type="primary",
-            icon=":material/arrow_forward:",
-            on_click=_navigate,
-            args=("Mapping",),
-        )
     return file_a, file_b
 
 
@@ -2485,6 +2497,30 @@ def _show_mapping(file_a: _Input, file_b: _Input) -> ColumnMapping:
     return mapping
 
 
+def _review_reminder() -> str | None:
+    runtime = st.session_state.get(_REVIEW_STATE_KEY)
+    if not getattr(runtime, "annotation_revision", 0):
+        return None
+    reviews = getattr(runtime, "reviews_by_key", None)
+    if not isinstance(reviews, dict) or not any(
+        isinstance(review, FindingReview)
+        and (review.note or review.disposition is not ReviewDisposition.UNREVIEWED)
+        for review in reviews.values()
+    ):
+        return None
+    prepared = st.session_state.get(_REVIEW_PREPARED_KEY)
+    if prepared is None:
+        action = "choose Prepare review downloads, then save the available files."
+    elif prepared.session_json is None:
+        action = "download the reviewed CSV. This review is too large to resume from JSON."
+    else:
+        action = "download the review session JSON to keep your notes and dispositions."
+    return (
+        "Changing files or settings clears your review. Applying a profile does too. "
+        f"Before editing, go to **Results** and {action}"
+    )
+
+
 def main() -> None:
     st.set_page_config(page_title="TallyDiff", page_icon=":material/balance:", layout="wide")
     # Interrupted border and header transitions can keep removed panels in
@@ -2515,6 +2551,31 @@ def main() -> None:
         key="workflow",
         on_change="rerun",
     )
+    # Mount the warning before any editable control, even on currently hidden tabs.
+    # A slow report render should not leave an unprotected window after a tab switch.
+    message = _review_reminder()
+    notices = []
+    if message:
+        for tab in (files, mapping_tab, run_tab):
+            notice = tab.empty()
+            notice.info(message, icon=":material/save:")
+            notices.append(notice)
+    _show_workflow(files, mapping_tab, run_tab, results)
+    # A profile, file change or completed export can change the guidance in this run.
+    if notices and (updated := _review_reminder()) != message:
+        for notice in notices:
+            if updated:
+                notice.info(updated, icon=":material/save:")
+            else:
+                notice.empty()
+
+
+def _show_workflow(
+    files: DeltaGenerator,
+    mapping_tab: DeltaGenerator,
+    run_tab: DeltaGenerator,
+    results: DeltaGenerator,
+) -> None:
     with files:
         file_a, file_b = _show_files()
     if file_a is None or file_b is None:
@@ -2530,9 +2591,22 @@ def main() -> None:
         for tab in (mapping_tab, run_tab, results):
             tab.info("Go to Files, upload both exports and select any required worksheets.")
         return
+    # A click can interrupt the first render of the discovery tables. Replace
+    # the Files action only once the current mapping controls have been queued.
+    next_step = files.empty()
+    if "to_mapping" not in st.session_state:
+        next_step.caption("Preparing column mapping…")
     with mapping_tab:
         mapping = _show_mapping(file_a, file_b)
         key_normalization = _normalization_config()
+    next_step.button(
+        "Continue to mapping",
+        key="to_mapping",
+        type="primary",
+        icon=":material/arrow_forward:",
+        on_click=_navigate,
+        args=("Mapping",),
+    )
     with run_tab:
         _show_run(file_a, file_b, mapping, key_normalization, results)
 

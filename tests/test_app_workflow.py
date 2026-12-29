@@ -4,6 +4,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 from test_app import (
     _acceptance_mapping,
@@ -22,6 +23,10 @@ import tallydiff.profiles as profiles
 from tallydiff import Source
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _preparing_mapping(app: AppTest) -> bool:
+    return any("Preparing column mapping" in item.value for item in app.tabs[0].caption)
 
 
 def test_released_review_requires_the_original_sheet_and_restores_exact_notes():
@@ -111,8 +116,9 @@ def test_ambiguous_workbook_replacement_clears_old_downloads_and_can_recover(xls
     replace_upload(broken)
     assert any("worksheet row 2" in e.value and "cell columns" in e.value for e in app.error)
     assert "_discovery_source_A" not in app.session_state
+    assert not _preparing_mapping(app) and not app.tabs[0].button
     replace_upload(data)
-    assert not app.error
+    assert not app.error and app.tabs[0].button(key="to_mapping")
     _simple_mapping(app)
     app.button(key="run").click().run()
     assert app.session_state.completed[1].control_difference == 1
@@ -145,6 +151,68 @@ def test_run_with_pending_invalid_tolerance_keeps_the_error_visible(invalid):
     assert app.session_state.workflow == "Run"
     assert any("Amount tolerance:" in error.value for error in app.error)
     assert "completed" not in app.session_state and app.button(key="run").disabled
+
+
+def test_switching_between_valid_worksheets_shows_mapping_progress(xlsx_bytes, monkeypatch):
+    data = xlsx_bytes({"Jan": [["id", "amount"], ["X", 1]], "Feb": [["id", "amount"], ["X", 2]]})
+    app = AppTest.from_string("from tallydiff.app import main\nmain()", default_timeout=20).run()
+    app.file_uploader(key="upload_A").set_value(
+        ("a.xlsx", data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    )
+    app.file_uploader(key="upload_B").set_value(("b.csv", b"id,amount\nX,1\n", "text/csv")).run()
+    _worksheet(app, "A").set_value("Jan").run()
+    assert app.tabs[0].button(key="to_mapping")
+    monkeypatch.setattr(ui, "_show_mapping", lambda *_: st.stop())
+    _worksheet(app, "A").set_value("Feb")
+    app.button(key="to_mapping").click().run()
+    assert not app.exception and _preparing_mapping(app) and not app.tabs[0].button
+    assert app.session_state.workflow == "Files"
+
+
+def test_removing_a_file_overrides_a_simultaneous_continue_click():
+    app = _uploaded_app(b"id,amount\nX,1\n", b"id,amount\nX,2\n")
+    app.file_uploader(key="upload_B").set_value(None)
+    app.button(key="to_mapping").click().run()
+    assert not app.exception and app.session_state.workflow == "Files"
+    assert not app.tabs[0].button and not _preparing_mapping(app)
+
+
+def test_saved_review_warning_precedes_even_an_interrupted_results_render(monkeypatch):
+    app = AppTest.from_string("from tallydiff.app import main\nmain()", default_timeout=20).run()
+    app.toggle(key="use_sample").set_value(True).run()
+    app.button(key="use_sample_columns").click().run()
+    app.button(key="run").click().run()
+    _select(app)
+    monkeypatch.setattr(ui, "_show_results", lambda *a, **kw: st.stop())
+    _save_note(app, "Keep this before changing the mapping.")
+    assert not app.exception
+    for tab in app.tabs[:3]:
+        assert any("clears your review" in item.value for item in tab.info)
+    assert not app.tabs[3].info
+
+
+def test_files_navigation_waits_for_mapping_but_not_run(monkeypatch):
+    # Stop at each render boundary to inspect the Files tab without timing assumptions.
+    app = AppTest.from_string("from tallydiff.app import main\nmain()", default_timeout=20).run()
+
+    assert not _preparing_mapping(app) and not app.tabs[0].button
+    with monkeypatch.context() as setup:
+        setup.setattr(ui, "_show_mapping", lambda *_: st.stop())
+        app.toggle(key="use_sample").set_value(True).run()
+        assert not app.exception and _preparing_mapping(app) and not app.tabs[0].button
+
+    with monkeypatch.context() as ready:
+        ready.setattr(ui, "_show_run", lambda *_: st.stop())
+        app.run()
+        assert not app.exception and not _preparing_mapping(app)
+        assert app.tabs[1].button(key="use_sample_columns")
+        app.tabs[0].button(key="to_mapping").click().run()
+        assert not app.exception and app.session_state.workflow == "Mapping"
+
+    with monkeypatch.context() as warm:
+        warm.setattr(ui, "_normalization_config", st.stop)
+        app.run()
+        assert not app.exception and not _preparing_mapping(app) and not app.tabs[0].button
 
 
 def test_sample_round_trip_never_adopts_or_runs_without_user_action():
@@ -276,7 +344,7 @@ def test_tabs_preserve_explicit_worksheet_and_settings_until_a_real_edit(xlsx_by
     )
     app = _uploaded_app(data, b"id,amount\nX,3\n", name_a="ledger.xlsx")
     assert _worksheet(app, "A").value is None
-    assert not app.button
+    assert not _preparing_mapping(app) and not app.button
     _worksheet(app, "A").set_value("Selected").run()
     app.button(key="to_mapping").click().run()
     _simple_mapping(app)

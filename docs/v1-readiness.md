@@ -5,8 +5,11 @@ at `8dcf0cb`. The [tag checks](https://github.com/owencchapman24/tallydiff/actio
 passed 5,270 tests on Python 3.12 and 3.14. The first audited development
 commit, [565f334](https://github.com/owencchapman24/tallydiff/commit/565f33419a9d1bc2f4372a64e74ea81fb1114391),
 passed [CI run 97](https://github.com/owencchapman24/tallydiff/actions/runs/52432934040)
-with 5,290 tests and seven subtests on each interpreter. Stage 3 follows
-that commit. This branch remains in development.
+with 5,290 tests and seven subtests on each interpreter. The [first Windows
+preview](https://github.com/owencchapman24/tallydiff/commit/89f7318b1387260a8e23c779dceaa02e22a2b68e)
+passed [CI run 99](https://github.com/owencchapman24/tallydiff/actions/runs/52456263857).
+Each Linux job passed 5,360 tests and seven subtests. The Windows launcher
+job passed 27 tests, including the nine skipped on Linux. Development continues.
 
 The goal is a first formal release of the local two-file workflow. Preserve
 the three existing modes, explicit mapping choices, exact financial evidence
@@ -131,6 +134,23 @@ This preview keeps the existing package and requires first-run setup.
 The built-in example offers a single explicit mapping choice. Uploaded
 records still require manual choices or a deliberately applied suggestion
 or profile.
+
+On Windows, the preview source archive started with an empty package cache
+and an isolated Python installation directory. With uv already available,
+it downloaded Python 3.14.8 and installed 40 packages. The WinGet prompt
+and failure paths used stand-ins. A browser handler captured the launch
+address, and headless Chrome and Edge opened it. This leaves the system
+installer and default browser association to check on a fresh Windows PC.
+
+During setup, the Mapping tab could appear several seconds before its
+controls. Files now displays a progress message until those controls are
+ready. To check the rest of the workflow, follow the
+[save and reopen example](launcher.md#try-the-example-and-save-your-work).
+Check that the results links scroll within the current tab, a saved edit
+triggers a reminder on Files, Mapping and Run, and the restored review
+downloads as identical JSON. Repeat with the [split payment](demo.md#2-did-two-receipts-pay-one-invoice).
+Check the signed difference, receipt references and saved note in the
+reviewed CSV and annotated reports.
 
 ### Input and export limits
 

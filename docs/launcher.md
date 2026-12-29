@@ -16,14 +16,37 @@
    ready, your browser should open automatically. If it stays closed, open
    the local address printed in the window.
 
-For a first reconciliation, select **Try sample files** and **Continue to
-mapping**. Read the three pairs, choose **Use sample columns** and check
-the selections. Choose **Continue to run** and **Run reconciliation**.
-The three exceptions explain why File A totals **245 more** than File B.
-Select an exception to see the original invoice amounts.
+### Try the example and save your work
 
-Use **Start TallyDiff** again the next time. Save your review before
-stopping the app. Closing the tab alone leaves the server running.
+1. Select **Try sample files**. While **Preparing column mapping…** is
+   visible, wait for **Continue to mapping**, then click it. Read the
+   three pairs, choose **Use sample columns** and check the selections.
+2. Choose **Continue to run** and **Run reconciliation**. File A totals
+   **2550** and File B totals **2305**. The difference is **+245**.
+3. Choose **Inspect exceptions**. Select **V001 / 1042** and compare
+   **1250** with **1205**. This invoice explains **+45**. An invoice
+   only in A adds **500**, and one only in B subtracts **300**.
+4. Enter an **Analyst note**. **Save note** keeps it in the open tab.
+   To keep it after closing, select **Prepare review downloads** beside
+   the note, then **Download your review files** and **Download review
+   session**. Keep the JSON. You can also download a CSV to read the
+   annotations or choose **Export reports** for HTML and XLSX.
+5. Open a fresh tab at the same local address or start TallyDiff again.
+   Repeat steps 1 and 2. Choose **Save or resume a review** and expand
+   **Resume a saved review**. Upload the JSON and click **Apply review
+   session**. Select **V001 / 1042** to check your note.
+
+For your own data, keep both original files unchanged. Use the same
+worksheets, mapping and run settings to reopen a review. A mapping profile
+can help repeat the settings. The review JSON holds your annotations.
+
+Download your review before changing a file, worksheet or setting, or
+applying a profile. These actions clear the current result and its notes.
+If the review is too large for JSON, save the reviewed CSV. It preserves
+the annotations for reading but cannot restore them in TallyDiff.
+
+Press **Ctrl+C** in the launcher window when you finish. Closing the tab
+alone leaves the server running.
 
 ## First installation from the v0.9.0 release
 

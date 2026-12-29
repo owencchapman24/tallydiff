@@ -681,6 +681,10 @@ def test_oversized_json_keeps_complete_reviewed_csv_and_recovers_at_boundary(
     assert downloads["Download exception report"]["data"] == original
     assert not any(button.label == SESSION_LABEL for button in app.download_button)
     assert not any("resume later" in caption.value for caption in app.caption)
+    app.session_state.workflow = "Mapping"
+    app.run()
+    assert any("download the reviewed CSV" in item.value for item in app.tabs[1].info)
+    assert not any("Download review session" in item.value for item in app.caption)
     assert any("cannot restore this session" in warning for warning in _size_warnings(app))
 
     _widget(app, "Search matching keys").set_value("no-such-key").run()
@@ -723,6 +727,9 @@ def test_oversized_review_download_and_warning_clear_together(monkeypatch, chang
         app.text_input(key="amount_tolerance").set_value("0.25").run()
     assert not app.exception and not _size_warnings(app)
     assert ui._REVIEW_PREPARED_KEY not in app.session_state
+    if change in ("disposition", "note"):
+        assert any("Prepare review downloads" in item.value for item in app.tabs[0].info)
+        assert not any("download the review session JSON" in item.value for item in app.info)
     assert not any(b.label in (REVIEWED_LABEL, SESSION_LABEL) for b in app.download_button)
 
 
