@@ -15,7 +15,8 @@
    Press **N** to stop. If Windows Package Manager is unavailable, follow
    [the uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)
    or ask your IT team to install uv. Reopen the launcher if prompted.
-4. Allow time for the first download. Keep the window open. When the app is
+4. Allow time for the first download. The launcher chooses Python 3.12–3.14
+   so it can use a prebuilt Windows package for PyArrow. Keep the window open. When the app is
    ready, your browser should open automatically. If it stays closed, open
    the local address printed in the window.
 
@@ -133,6 +134,9 @@ leaves the server running.
 - **Port already in use.** Stop the previous server or choose another available
   port with `uv run --locked python -m tallydiff --port 8502`. For an installed
   wheel, use `python -m tallydiff --port 8502`. Open <http://127.0.0.1:8502>.
+- **PyArrow build error on Windows.** Extract the latest preview in a new
+  folder and double-click the launcher. For a source checkout, use
+  `uv run --locked --python 3.14 tallydiff`.
 - **No module named tallydiff.** Check that you activated the environment
   containing the wheel, or use the project command from the checkout.
 - **Need command help?** Add `--help` to either launch command.

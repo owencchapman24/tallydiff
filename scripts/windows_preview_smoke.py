@@ -56,7 +56,9 @@ def _environment(work: Path) -> dict[str, str]:
     for key in ("VIRTUAL_ENV", "UV_PROJECT", "UV_DIRECTORY", "UV_OFFLINE"):
         env.pop(key, None)
     env.update(
-        PATH=str(Path(uv).resolve().parent) + os.pathsep + env["PATH"],
+        PATH=os.pathsep.join(
+            [str(Path(uv).resolve().parent), str(Path(python).parent), env["PATH"]]
+        ),
         USERPROFILE=str(work),
         LOCALAPPDATA=str(work / "local"),
         UV_CACHE_DIR=str(work / "cache"),
@@ -269,6 +271,8 @@ def main() -> None:
 import sys
 if not Path(sys.base_prefix).resolve(strict=True).is_relative_to(project.parents[1] / 'runtimes'):
     raise RuntimeError("Expected a freshly downloaded Python")
+if not (3, 12) <= sys.version_info[:2] < (3, 15):
+    raise RuntimeError("Expected Python with a locked Windows PyArrow wheel")
 print("Fresh managed Python", sys.version)
 """
         subprocess.run(

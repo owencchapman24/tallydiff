@@ -119,7 +119,8 @@ def test_preview_starts_from_the_app_subfolder(source_folder):
     (app / "run").write_text("import sys\nprint('PREVIEW', *sys.argv[1:])\n")
     reply = _start(source_folder)
     assert reply.returncode == 0, reply
-    assert "PREVIEW --locked --no-dev python -I -m tallydiff --open-browser" in reply.stdout
+    args = "PREVIEW --locked --no-dev --python >=3.12,<3.15 python -I -m tallydiff --open-browser"
+    assert args in reply.stdout
     (app / "uv.lock").unlink()
     reply = _start(source_folder)
     assert reply.returncode != 0 and "Extract the entire TallyDiff ZIP" in reply.stdout
@@ -133,7 +134,8 @@ def test_launch_from_other_directory(source_folder, exit_code):
     )
     reply = _start(source_folder)
     assert reply.returncode == int(exit_code != 0), reply
-    assert "ARGS --locked --no-dev python -I -m tallydiff --open-browser" in reply.stdout
+    args = "ARGS --locked --no-dev --python >=3.12,<3.15 python -I -m tallydiff --open-browser"
+    assert args in reply.stdout
     assert ("TallyDiff stopped" in reply.stdout) == bool(exit_code)
 
 

@@ -37,7 +37,8 @@ exit /b 0
 
 :launch
 echo Starting TallyDiff. Your browser should open when the app is ready.
-"%TD_UV%" run --locked --no-dev python -I -m tallydiff --open-browser && exit /b 0
+rem The locked PyArrow release provides Windows wheels through CPython 3.14.
+"%TD_UV%" run --locked --no-dev --python ">=3.12,<3.15" python -I -m tallydiff --open-browser && exit /b 0
 echo.
 echo TallyDiff stopped. Check the message above and your internet connection
 echo if this was the first start. Use a writable folder for the extracted files.
