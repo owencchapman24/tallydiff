@@ -19,7 +19,7 @@ from scripts.check_release_artifacts import (
     check_release_artifacts,
 )
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 PACKAGE = f"tallydiff-{VERSION}"
 INFO = f"{PACKAGE}.dist-info"
 METADATA = (
@@ -46,6 +46,7 @@ def release(tmp_path):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
     wheel = {name: files[f"src/{name}"] for name in PACKAGE_MODULES}
+    wheel[f"{INFO}/entry_points.txt"] = b"[console_scripts]\ntallydiff = tallydiff.__main__:main\n"
     wheel.update({f"{INFO}/METADATA": METADATA, f"{INFO}/WHEEL": WHEEL, f"{INFO}/RECORD": b""})
     source = {f"{PACKAGE}/{name}": data for name, data in files.items()}
     source[f"{PACKAGE}/PKG-INFO"] = METADATA
@@ -67,6 +68,7 @@ REVIEW_DEVELOPER_FILES = (
 EXPECTED_RUNTIME_MODULES = frozenset(
     {
         "tallydiff/__init__.py",
+        "tallydiff/__main__.py",
         "tallydiff/_decimal.py",
         "tallydiff/amounts.py",
         "tallydiff/app.py",
@@ -74,12 +76,15 @@ EXPECTED_RUNTIME_MODULES = frozenset(
         "tallydiff/discovery.py",
         "tallydiff/engine.py",
         "tallydiff/export.py",
+        "tallydiff/html_report.py",
         "tallydiff/ingest.py",
         "tallydiff/models.py",
         "tallydiff/normalization.py",
         "tallydiff/normalization_config.py",
         "tallydiff/presentation.py",
         "tallydiff/profiles.py",
+        "tallydiff/report_xlsx.py",
+        "tallydiff/reporting.py",
         "tallydiff/review.py",
         "tallydiff/subset_matching.py",
         "tallydiff/xlsx.py",
@@ -125,6 +130,12 @@ def test_valid_artifacts_preserve_runtime_and_repository_files(release):
     assert check(release) == (len(wheel), len(source))
 
 
+def test_wheel_must_provide_only_the_local_launcher(release):
+    release[2][f"{INFO}/entry_points.txt"] += b"other = tallydiff.__main__:main\n"
+    with pytest.raises(ArtifactContentError, match="launcher entry points"):
+        check(release)
+
+
 def test_installed_release_metadata_matches_unchanged_runtime_contract():
     assert version("tallydiff") == VERSION
     installed = metadata("tallydiff")
@@ -167,7 +178,69 @@ def test_release_freezes_exact_complete_runtime_module_allowlists():
     assert PACKAGE_MODULES == EXPECTED_RUNTIME_MODULES
     assert set(wheel_modules) == {f"src/{name}" for name in EXPECTED_RUNTIME_MODULES}
     assert set(source_modules) == {f"/src/{name}" for name in EXPECTED_RUNTIME_MODULES}
-    assert len(wheel_modules) == len(source_modules) == len(EXPECTED_RUNTIME_MODULES) == 17
+    assert len(wheel_modules) == len(source_modules) == len(EXPECTED_RUNTIME_MODULES) == 21
+
+
+@pytest.mark.parametrize("module", ["reporting", "html_report", "report_xlsx"])
+def test_reporting_is_in_each_runtime_allowlist_exactly_once(module):
+    project = Path(__file__).resolve().parents[1]
+    config = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
+    targets = config["tool"]["hatch"]["build"]["targets"]
+    assert targets["wheel"]["only-include"].count(f"src/tallydiff/{module}.py") == 1
+    assert targets["sdist"]["include"].count(f"/src/tallydiff/{module}.py") == 1
+    assert f"tallydiff/{module}.py" in PACKAGE_MODULES
+
+
+@pytest.mark.parametrize("module", ["reporting", "html_report", "report_xlsx"])
+def test_reporting_ships_exactly_once_with_checkout_source_bytes(release, module):
+    project, dist, wheel, source = release
+    checkout = Path(__file__).resolve().parents[1] / f"src/tallydiff/{module}.py"
+    data = checkout.read_bytes()
+    package_name = f"tallydiff/{module}.py"
+    source_name = f"{PACKAGE}/src/{package_name}"
+    (project / "src" / package_name).write_bytes(data)
+    wheel[package_name] = data
+    source[source_name] = data
+    check(release)
+    with ZipFile(dist / f"{PACKAGE}-py3-none-any.whl") as archive:
+        assert archive.namelist().count(package_name) == 1
+        assert archive.read(package_name) == data
+    with tarfile.open(dist / f"{PACKAGE}.tar.gz", "r:gz") as archive:
+        assert archive.getnames().count(source_name) == 1
+        assert archive.extractfile(source_name).read() == data
+
+
+@pytest.mark.parametrize("module", ["reporting", "html_report", "report_xlsx"])
+@pytest.mark.parametrize("artifact", ["wheel", "sdist"])
+@pytest.mark.parametrize("change", ["content", "line_endings"])
+def test_reporting_source_bytes_must_match_checkout(release, module, artifact, change):
+    changed = b"# stale reporting module\n" if change == "content" else b"# runtime source\r\n"
+    if artifact == "wheel":
+        release[2][f"tallydiff/{module}.py"] = changed
+    else:
+        release[3][f"{PACKAGE}/src/tallydiff/{module}.py"] = changed
+    with pytest.raises(ArtifactContentError, match="differs from current project"):
+        check(release)
+
+
+@pytest.mark.parametrize("module", ["reporting", "html_report", "report_xlsx"])
+@pytest.mark.parametrize("artifact", ["wheel", "sdist"])
+def test_reporting_duplicate_archive_members_are_rejected(release, module, artifact):
+    project, dist, _, _ = release
+    write_archives(release)
+    if artifact == "wheel":
+        with ZipFile(dist / f"{PACKAGE}-py3-none-any.whl", "a") as archive:
+            with pytest.warns(UserWarning, match="Duplicate name"):
+                archive.writestr(f"tallydiff/{module}.py", b"# duplicate reporting module\n")
+    else:
+        with tarfile.open(dist / f"{PACKAGE}.tar.gz", "w:gz") as archive:
+            name = f"{PACKAGE}/src/tallydiff/{module}.py"
+            for data in (b"# runtime source\n", b"# duplicate reporting module\n"):
+                member = tarfile.TarInfo(name)
+                member.size = len(data)
+                archive.addfile(member, io.BytesIO(data))
+    with pytest.raises(ArtifactContentError, match="Duplicate .* member"):
+        check_release_artifacts(dist, project_root=project)
 
 
 def test_discovery_ships_exactly_once_in_both_archives(release):
@@ -381,7 +454,7 @@ def test_sdist_rejects_arbitrary_package_local_files(release, name):
 @pytest.mark.parametrize(
     "old,new",
     [
-        (b"Version: 0.8.0", b"Version: 0.7.0"),
+        (b"Version: 0.9.0", b"Version: 0.7.0"),
         (b"Name: tallydiff", b"Name: another-project"),
         (b"Requires-Python: >=3.12", b"Requires-Python: >=3.10"),
         (b"streamlit>=1.65.0", b"streamlit>=1.66.0"),

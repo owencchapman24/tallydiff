@@ -1,8 +1,9 @@
-"""Run with: uv run streamlit run src/tallydiff/app.py."""
+"""Run with: uv run --locked python -m tallydiff."""
 
 import json
 from collections import Counter
 from dataclasses import dataclass
+from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
 from typing import Literal
@@ -29,6 +30,7 @@ from tallydiff import (
     ReconciliationIntegrityError,
     ReconciliationMode,
     ReconciliationResult,
+    ReportError,
     ReviewBinding,
     ReviewDisposition,
     ReviewSession,
@@ -36,8 +38,11 @@ from tallydiff import (
     Source,
     SourceRecord,
     bind_review_result,
+    build_report,
     export_exceptions_csv,
     export_mapping_profile,
+    export_report_html,
+    export_report_xlsx,
     export_review_session,
     export_reviewed_exceptions_csv,
     ingest_csv,
@@ -111,6 +116,17 @@ _REVIEW_IMPORT_ERROR_KEY = "_review_import_error"
 _REVIEW_APPLY_NOTICE_KEY = "_review_apply_notice"
 _REVIEW_DOWNLOAD_CSV_KEY = "review_download_csv"
 _REVIEW_DOWNLOAD_SESSION_KEY = "review_download_session"
+_REPORT_REQUEST_KEY = "_review_report_request"
+_REPORT_ANNOTATIONS_KEY = "review_report_annotations"
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedReport:
+    """One session-local file, tied to the exact run and optional saved review."""
+
+    binding: ReviewBinding
+    annotation_revision: int | None
+    data: bytes
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,6 +214,16 @@ def _clear_review_state() -> None:
 def _clear_result() -> None:
     st.session_state.pop("completed", None)
     _clear_review_state()
+
+
+def _install_review_state(runtime: _ReviewRuntimeState) -> None:
+    """Remount the result tables and require fresh consent for annotated reports."""
+
+    st.session_state["_run_sequence"] = st.session_state.get("_run_sequence", 0) + 1
+    st.session_state[_REVIEW_BINDING_KEY] = runtime.binding
+    st.session_state[_REVIEW_STATE_KEY] = runtime
+    if runtime.binding.result.exceptions:
+        st.session_state[_REPORT_ANNOTATIONS_KEY] = False
 
 
 def _invalidate_review_downloads() -> None:
@@ -327,24 +353,29 @@ def _prepare_requested_review_downloads() -> None:
 
 
 def _show_review_persistence(runtime: _ReviewRuntimeState) -> DeltaGenerator:
-    st.subheader("Review session")
+    st.subheader("Review session", anchor="review-session")
     st.caption(
-        "Review changes are kept in this session. Save note saves a note without preparing "
-        "downloads. Prepare review downloads saves the selected note and captures the "
-        "complete saved review state."
+        "Review changes are kept in this session. Prepare review downloads saves the selected "
+        "note and prepares all exceptions. Download the JSON to resume later or the CSV "
+        "to share your review."
     )
-    upload = st.file_uploader(
-        "Review session JSON",
-        type=["json"],
-        key=_REVIEW_UPLOAD_KEY,
-        on_change=_retain_active_editor_selection,
-    )
-    st.button(
-        "Apply review session",
-        key=_REVIEW_APPLY_KEY,
-        disabled=upload is None,
-        on_click=_apply_uploaded_review_session,
-    )
+    with st.expander("Resume a saved review", icon=":material/folder_open:"):
+        st.caption(
+            "Use the same source data and settings. Applying the file replaces every "
+            "disposition and note, including unsaved edits. Uploading alone changes nothing."
+        )
+        upload = st.file_uploader(
+            "Review session JSON",
+            type=["json"],
+            key=_REVIEW_UPLOAD_KEY,
+            on_change=_retain_active_editor_selection,
+        )
+        st.button(
+            "Apply review session",
+            key=_REVIEW_APPLY_KEY,
+            disabled=upload is None,
+            on_click=_apply_uploaded_review_session,
+        )
     if st.session_state.pop(_REVIEW_APPLY_NOTICE_KEY, False):
         st.success("Review session applied.")
     error = st.session_state.pop(_REVIEW_IMPORT_ERROR_KEY, None)
@@ -362,22 +393,30 @@ def _show_review_persistence(runtime: _ReviewRuntimeState) -> DeltaGenerator:
             _REVIEW_DOWNLOAD_SESSION_KEY
         ):
             _retain_active_editor_selection()
-        st.download_button(
-            "Download reviewed exception report",
-            data=prepared.reviewed_csv,
-            file_name="tallydiff_reviewed_exceptions.csv",
-            mime="text/csv; charset=utf-8",
-            key=_REVIEW_DOWNLOAD_CSV_KEY,
-            on_click="ignore",
-        )
-        st.download_button(
-            "Download review session",
-            data=prepared.session_json,
-            file_name="tallydiff_review_session.json",
-            mime="application/json",
-            key=_REVIEW_DOWNLOAD_SESSION_KEY,
-            on_click="ignore",
-        )
+        st.caption("Both files are ready. They include saved notes and all dispositions.")
+        session, reviewed = st.columns(2)
+        with session:
+            st.download_button(
+                "Download review session",
+                data=prepared.session_json,
+                file_name="tallydiff_review_session.json",
+                mime="application/json",
+                key=_REVIEW_DOWNLOAD_SESSION_KEY,
+                on_click="ignore",
+                icon=":material/download:",
+                width="stretch",
+            )
+        with reviewed:
+            st.download_button(
+                "Download reviewed exception report",
+                data=prepared.reviewed_csv,
+                file_name="tallydiff_reviewed_exceptions.csv",
+                mime="text/csv; charset=utf-8",
+                key=_REVIEW_DOWNLOAD_CSV_KEY,
+                on_click="ignore",
+                icon=":material/download:",
+                width="stretch",
+            )
     return prepare_control
 
 
@@ -407,7 +446,14 @@ def _ensure_review_state(result: ReconciliationResult) -> bool:
     except (ReviewSessionError, TypeError, AttributeError):
         snapshot = None
     if snapshot is None or snapshot.binding is not binding:
-        st.session_state[_REVIEW_STATE_KEY] = _adopt_review_binding(binding)
+        # A fresh review can reuse revision zero. Drop pending exports, cached
+        # reports and old editors before installing it on the same result.
+        _clear_review_state()
+        _install_review_state(_adopt_review_binding(binding))
+        st.warning(
+            "The review was reset because its annotations were missing or invalid. "
+            "Restore a saved review session or review the findings again before exporting."
+        )
     return True
 
 
@@ -558,8 +604,8 @@ def _show_analyst_review(finding: ReconciliationFinding, runtime: _ReviewRuntime
         _review_widget_key("note_form", *scope), clear_on_submit=False, enter_to_submit=False
     ):
         st.caption(
-            "Notes are saved only with Save note or Prepare review downloads. "
-            "Submit the note before changing rows; unsubmitted edits are not saved."
+            "Dispositions update immediately. Use Save note or Prepare review downloads "
+            "before switching rows. Unsaved text stays out of reports."
         )
         st.text_area("Analyst note", value=None, key=note_key)
         save, prepare = st.columns(2)
@@ -585,6 +631,8 @@ def _show_analyst_review(finding: ReconciliationFinding, runtime: _ReviewRuntime
         )
     elif saved or prepared:
         st.caption("Note saved.")
+        if prepared and _current_prepared_review_downloads(runtime) is not None:
+            st.markdown("[Download your review files](#review-session)")
 
 
 def _show_review_progress(session: ReviewSession) -> None:
@@ -738,13 +786,43 @@ def _cached_suggestions(file_a: _Input, file_b: _Input) -> _DiscoveryPairCache:
     return cached
 
 
-def _choose_file(source: Source) -> _Input | None:
+# Keep the three-row walkthrough available in an installed wheel too. Tests
+# compare these text fixtures against the downloadable sample_data CSVs.
+_SAMPLE_CSV = {
+    Source.A: (
+        b"Vendor ID,Invoice Number,Invoice Amount\nV001,1042,1250\nV002,1043,800\nV003,1044,500\n"
+    ),
+    Source.B: b"Supplier,Invoice Ref,Gross Amount\nV001,1042,1205\nV002,1043,800\nV004,1045,300\n",
+}
+
+
+def _switch_sample() -> None:
+    _reset_mapping()
+    for source in Source:
+        st.session_state.pop(f"_discovery_sheets_{source.value}", None)
+        st.session_state.pop(f"_discovery_source_{source.value}", None)
+    st.session_state.pop("_discovery_pair", None)
+    st.session_state.reconciliation_mode = ReconciliationMode.UNIQUE
+    st.session_state.amount_tolerance = "0"
+    st.session_state.pop("profile_upload", None)
+
+
+def _choose_file(source: Source, *, sample: bool = False) -> _Input | None:
     st.subheader(f"File {source.value}")
+    if sample:
+        data = _SAMPLE_CSV[source]
+        cached = _cached_discovery(source, data, "csv", None)
+        columns = tuple(column.name for column in cached.snapshot.profile.columns)
+        name = f"file_{source.value.lower()}.csv"
+        st.caption(f"{name} · 3 synthetic invoices")
+        st.code(cached.text, language=None)
+        return _Input(name, data, columns, "csv", cached.snapshot, text=cached.text)
     upload = st.file_uploader(
         f"File {source.value} CSV or XLSX",
         type=["csv", "xlsx"],
         key=f"upload_{source.value}",
         on_change=_reset_mapping,
+        label_visibility="collapsed",
     )
     if upload is None:
         # Replacing a browser upload briefly removes its old file before the new
@@ -816,8 +894,9 @@ def _choose_file(source: Source) -> _Input | None:
         st.session_state.pop(f"_discovery_source_{source.value}", None)
         st.error(str(exc))
         return None
-    st.caption("Detected columns")
-    st.text(" | ".join(columns))
+    st.caption(f"{cached.snapshot.profile.row_count:,} rows · {len(columns):,} columns")
+    with st.expander("Detected columns"):
+        st.text(" | ".join(columns))
     return _Input(upload.name, data, columns, input_format, cached.snapshot, worksheet, text)
 
 
@@ -949,15 +1028,14 @@ def _show_discovery(file_a: _Input, file_b: _Input) -> None:
         "A candidate amount total is available only when every row parses under amount semantics. "
         "This does not establish that the column is an amount field. — means unavailable."
     )
-    for container, file in zip(st.columns(2), (file_a, file_b), strict=True):
-        with container:
-            profile = file.discovery.profile
+    for file in (file_a, file_b):
+        profile = file.discovery.profile
+        with st.expander(f"File {profile.source.value} column profile"):
             st.caption(
                 f"File {profile.source.value}: {profile.row_count} rows · "
                 f"{len(profile.columns)} columns"
             )
-            with st.expander(f"File {profile.source.value} column profile"):
-                st.table(_profile_rows(file.discovery))
+            st.table(_profile_rows(file.discovery))
 
     keys = bundle.keys
     st.subheader("Key mapping candidates")
@@ -1093,12 +1171,9 @@ def _profile_controls(columns_a: tuple[str, ...], columns_b: tuple[str, ...]) ->
 
 
 def _map_columns(columns_a: tuple[str, ...], columns_b: tuple[str, ...]) -> ColumnMapping:
-    st.caption("Each numbered pair defines one matching key field, in this order.")
+    st.subheader("Matching keys")
     st.caption(
-        "Enabled rules always run in this fixed order: casefold → collapse whitespace → "
-        "remove punctuation → strip leading zeros from ASCII digit-only values. "
-        "Punctuation removal can expose digits to zero stripping: "
-        "-001 → 1 when both rules are enabled."
+        "Pair the columns that identify a record. Add fields to match on several values together."
     )
     pairs = []
     for index in range(st.session_state.key_count):
@@ -1120,8 +1195,18 @@ def _map_columns(columns_a: tuple[str, ...], columns_b: tuple[str, ...]) -> Colu
                 placeholder="Choose a column",
             )
         pairs.append((a, b))
-        with st.expander(f"Key {index + 1} normalization"):
+        enabled = sum(
+            st.session_state.get(f"norm_{name}_{index}", False) for name in NORMALIZATION_LABELS
+        )
+        status = f"{enabled} active" if enabled else "off"
+        with st.expander(f"Key {index + 1} normalization · {status}", key=f"rules_{index}"):
             st.caption("Optional rules for this key pair only; apply equally to File A and File B.")
+            st.caption(
+                "Enabled rules always run in this fixed order: casefold → collapse whitespace → "
+                "remove punctuation → strip leading zeros from ASCII digit-only values. "
+                "Punctuation removal can expose digits to zero stripping: "
+                "-001 → 1 when both rules are enabled."
+            )
             rule_columns = st.columns(2)
             for rule_index, (name, label) in enumerate(NORMALIZATION_LABELS.items()):
                 with rule_columns[rule_index % 2]:
@@ -1147,6 +1232,7 @@ def _map_columns(columns_a: tuple[str, ...], columns_b: tuple[str, ...]) -> Colu
         args=(-1,),
         disabled=st.session_state.key_count == 1,
     )
+    st.subheader("Amounts")
     left, right = st.columns(2)
     with left:
         amount_a = st.selectbox(
@@ -1164,13 +1250,24 @@ def _map_columns(columns_a: tuple[str, ...], columns_b: tuple[str, ...]) -> Colu
             key="map_amount_b",
             placeholder="Choose an amount column",
         )
-    st.subheader("Secondary comparison fields — optional")
+    count = st.session_state.comparison_count
+    with st.expander(f"Secondary comparison fields · {count} configured", key="secondary_options"):
+        comparisons = _map_comparisons(columns_a, columns_b, amount_a, amount_b, count)
+    return ColumnMapping(tuple(pairs), amount_a, amount_b, comparison_fields=comparisons)
+
+
+def _map_comparisons(
+    columns_a: tuple[str, ...],
+    columns_b: tuple[str, ...],
+    amount_a: str | None,
+    amount_b: str | None,
+    count: int,
+) -> tuple[ComparisonFieldMapping, ...]:
     st.caption(
         "Compare additional fields after records are matched. "
         "Each numbered pair maps a File A column ↔ a File B column. "
         "Differences require review but do not change the financial delta."
     )
-    count = st.session_state.comparison_count
     if count == 0:
         st.caption("No secondary comparison fields configured.")
     # Snapshot every selection before rendering: earlier pairs must also exclude
@@ -1221,7 +1318,7 @@ def _map_columns(columns_a: tuple[str, ...], columns_b: tuple[str, ...]) -> Colu
         args=(-1,),
         disabled=count == 0,
     )
-    return ColumnMapping(tuple(pairs), amount_a, amount_b, comparison_fields=tuple(comparisons))
+    return tuple(comparisons)
 
 
 def _normalization_config() -> KeyNormalizationConfig | None:
@@ -1345,56 +1442,58 @@ def _show_configuration_diagnostics(
         return
     key, amount = evidence.key, evidence.amount
     st.subheader("Configuration diagnostics — advisory")
-    st.caption(
-        "These counts describe the selected mapping using baseline key values before optional "
-        "normalization. They are independent of reconciliation mode and amount tolerance."
-    )
-    if key_normalization is not None:
+    with st.expander("Key overlap, duplicate counts and amount coverage"):
         st.caption(
-            "Normalization is enabled. Overlap and duplication diagnostics reflect baseline "
-            "values and may differ from reconciliation outcomes. "
-            "Zero baseline overlap does not guarantee zero final matches."
+            "These counts describe the selected mapping using baseline key values before optional "
+            "normalization. They are independent of reconciliation mode and amount tolerance."
         )
-    st.markdown("**Selected key mapping**")
-    st.table(
-        [
-            {
-                "Key mapping": " / ".join(f"{a} ↔ {b}" for a, b in key.key_pairs),
-                "Eligible A / total A": f"{key.eligible_row_count_a} / {key.row_count_a}",
-                "Eligible B / total B": f"{key.eligible_row_count_b} / {key.row_count_b}",
-                "Overlap rows A / eligible A": (
-                    f"{key.overlap_row_count_a} / {key.eligible_row_count_a}"
-                ),
-                "Overlap rows B / eligible B": (
-                    f"{key.overlap_row_count_b} / {key.eligible_row_count_b}"
-                ),
-                "Distinct overlapping keys": key.overlap_distinct_count,
-                "Duplicate excess A": key.duplicate_excess_count_a,
-                "Duplicate excess B": key.duplicate_excess_count_b,
-            }
-        ]
-    )
-    st.caption(
-        "Duplicate excess counts eligible rows beyond one per distinct baseline key; "
-        "it is not the number of distinct duplicated keys."
-    )
-    st.markdown("**Selected amount mapping**")
-    st.table(
-        [
-            {
-                "File A column": amount.column_a,
-                "File B column": amount.column_b,
-                "Parseable A / total A": f"{amount.parseable_count_a} / {amount.row_count_a}",
-                "Parseable B / total B": f"{amount.parseable_count_b} / {amount.row_count_b}",
-            }
-        ]
-    )
+        if key_normalization is not None:
+            st.caption(
+                "Normalization is enabled. Overlap and duplication diagnostics reflect baseline "
+                "values and may differ from reconciliation outcomes. "
+                "Zero baseline overlap does not guarantee zero final matches."
+            )
+        st.markdown("**Selected key mapping**")
+        st.table(
+            [
+                {
+                    "Key mapping": " / ".join(f"{a} ↔ {b}" for a, b in key.key_pairs),
+                    "Eligible A / total A": f"{key.eligible_row_count_a} / {key.row_count_a}",
+                    "Eligible B / total B": f"{key.eligible_row_count_b} / {key.row_count_b}",
+                    "Overlap rows A / eligible A": (
+                        f"{key.overlap_row_count_a} / {key.eligible_row_count_a}"
+                    ),
+                    "Overlap rows B / eligible B": (
+                        f"{key.overlap_row_count_b} / {key.eligible_row_count_b}"
+                    ),
+                    "Distinct overlapping keys": key.overlap_distinct_count,
+                    "Duplicate excess A": key.duplicate_excess_count_a,
+                    "Duplicate excess B": key.duplicate_excess_count_b,
+                }
+            ]
+        )
+        st.caption(
+            "Duplicate excess counts eligible rows beyond one per distinct baseline key; "
+            "it is not the number of distinct duplicated keys."
+        )
+        st.markdown("**Selected amount mapping**")
+        st.table(
+            [
+                {
+                    "File A column": amount.column_a,
+                    "File B column": amount.column_b,
+                    "Parseable A / total A": f"{amount.parseable_count_a} / {amount.row_count_a}",
+                    "Parseable B / total B": f"{amount.parseable_count_b} / {amount.row_count_b}",
+                }
+            ]
+        )
     warnings = _configuration_warnings(key, amount, mode)
     for warning in warnings:
         st.warning(warning)
     if not warnings:
         st.caption("No baseline warnings were detected. This does not verify the mapping.")
-    _show_possible_key_differences(file_a, file_b, mapping, key_normalization)
+    with st.expander("Inspect possible key differences"):
+        _show_possible_key_differences(file_a, file_b, mapping, key_normalization)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1781,7 +1880,12 @@ def _show_exception_review(
     one_to_many_policy: OneToManyPolicy | None = None,
     review_state: _ReviewRuntimeState | None = None,
 ) -> bool:
-    query = st.text_input(
+    # Callbacks already consumed the prior selection. Only the visible table can
+    # re-establish it, so report preparation cannot reopen a deselected editor.
+    if review_state is not None:
+        st.session_state.pop(_REVIEW_EDITOR_SELECTION_KEY, None)
+    search, minimum_control, sort = st.columns((4, 2, 3))
+    query = search.text_input(
         "Search matching keys",
         key=f"review_search_{identity}",
         help="Case-insensitive substring search within each matching-key component.",
@@ -1791,7 +1895,8 @@ def _show_exception_review(
         for category in (FindingCategory.EXACT_MATCH, FindingCategory.WITHIN_TOLERANCE)
         if any(finding.category is category for finding in findings)
     )
-    categories = st.multiselect(
+    category_filter, disposition_filter = st.columns((3, 2))
+    categories = category_filter.multiselect(
         "Exception categories",
         category_options,
         default=category_options,
@@ -1799,7 +1904,7 @@ def _show_exception_review(
         key=f"review_categories_{identity}",
     )
     dispositions = (
-        st.multiselect(
+        disposition_filter.multiselect(
             "Review disposition",
             tuple(ReviewDisposition),
             default=tuple(ReviewDisposition),
@@ -1815,29 +1920,27 @@ def _show_exception_review(
         if has_comparisons
         else False
     )
-    left, right = st.columns(2)
-    with left:
-        minimum_text = st.text_input(
-            "Minimum absolute delta",
-            value="0",
-            key=f"review_minimum_{identity}",
-            help="Display groups at or above this absolute difference. "
-            "Zero includes zero-delta exceptions. This does not change amount tolerance.",
-        )
-    with right:
-        sort_order = st.selectbox(
-            "Exception sort order",
-            tuple(EXCEPTION_SORT_LABELS),
-            format_func=EXCEPTION_SORT_LABELS.__getitem__,
-            key=f"review_sort_{identity}",
-        )
+    minimum_text = minimum_control.text_input(
+        "Minimum absolute delta",
+        value="0",
+        key=f"review_minimum_{identity}",
+        help="Display groups at or above this absolute difference. "
+        "Zero includes zero-delta exceptions. This does not change amount tolerance.",
+    )
+    sort_order = sort.selectbox(
+        "Exception sort order",
+        tuple(EXCEPTION_SORT_LABELS),
+        format_func=EXCEPTION_SORT_LABELS.__getitem__,
+        key=f"review_sort_{identity}",
+    )
+    group_label = "exception group" if len(findings) == 1 else "exception groups"
     try:
         minimum = parse_amount(minimum_text.strip() or "0")
         if minimum < 0:
             raise AmountParseError("must be zero or greater")
     except AmountParseError as exc:
         st.error(f"Minimum absolute delta: {exc}.")
-        st.caption(f"Showing 0 of {len(findings):,} exception groups.")
+        st.caption(f"Showing 0 of {len(findings):,} {group_label}.")
         st.info("Enter a valid minimum absolute delta to display exception groups.")
         return False
     visible = review_exceptions(
@@ -1850,7 +1953,7 @@ def _show_exception_review(
     )
     if review_state is not None:
         visible = filter_review_dispositions(visible, review_state.reviews_by_key, dispositions)
-    st.caption(f"Showing {len(visible):,} of {len(findings):,} exception groups.")
+    st.caption(f"Showing {len(visible):,} of {len(findings):,} {group_label}.")
     if not visible:
         st.info("No exception groups match the current review filters.")
         return False
@@ -1878,21 +1981,118 @@ def _show_exception_review(
     )
 
 
-def _show_results(
+def _request_report(kind: Literal["html", "xlsx"]) -> None:
+    """Defer work until the completed run and its current review have been validated."""
+
+    _retain_active_editor_selection()
+    st.session_state[_REPORT_REQUEST_KEY] = kind
+
+
+def _render_report(
+    kind: Literal["html", "xlsx"],
+    inputs: tuple[_Input, _Input],
+    mapping: ColumnMapping,
+    binding: ReviewBinding,
+    review: ReviewSession | None,
+) -> bytes:
+    """Only use inputs admitted by the completed configuration and review binding."""
+
+    file_a, file_b = inputs
+    report = build_report(
+        binding.result,
+        data_a=file_a.data,
+        data_b=file_b.data,
+        mapping=mapping,
+        label_a=file_a.name,
+        label_b=file_b.name,
+        format_a=file_a.input_format,
+        format_b=file_b.input_format,
+        worksheet_a=file_a.worksheet,
+        worksheet_b=file_b.worksheet,
+        review_session=review,
+    )
+    if report.binding.result_fingerprint != binding.result_fingerprint:
+        raise ReportError("The report inputs do not match the completed reconciliation.")
+    return export_report_html(report) if kind == "html" else export_report_xlsx(report)
+
+
+def _show_reports(
+    inputs: tuple[_Input, _Input],
+    mapping: ColumnMapping,
+    session: ReviewSession,
+    annotation_revision: int,
+) -> None:
+    st.subheader("Reconciliation reports", anchor="reports")
+    st.caption(
+        "Both reports include all findings, regardless of filters. HTML is an offline "
+        "summary for reading or printing. XLSX also includes all raw source fields."
+    )
+    include_review = bool(session.total) and st.toggle(
+        "Include saved notes and dispositions",
+        key=_REPORT_ANNOTATIONS_KEY,
+        help="Use Save note first. Report preparation never submits a draft.",
+        on_change=_retain_active_editor_selection,
+    )
+    revision = annotation_revision if include_review else None
+    requested = st.session_state.pop(_REPORT_REQUEST_KEY, None)
+    formats = (
+        ("html", "text/html; charset=utf-8"),
+        ("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    )
+    for column, (kind, mime) in zip(st.columns(2), formats, strict=True):
+        cache_key = f"_review_report_{kind}"
+        download_key = f"review_download_{kind}"
+        prepared = st.session_state.get(cache_key)
+        if prepared is not None and (
+            prepared.binding is not session.binding or prepared.annotation_revision != revision
+        ):
+            del st.session_state[cache_key]
+            prepared = None
+        with column:
+            if requested == kind and prepared is None:
+                try:
+                    with st.spinner(f"Preparing {kind.upper()}…"):
+                        data = _render_report(
+                            kind,
+                            inputs,
+                            mapping,
+                            session.binding,
+                            session if include_review else None,
+                        )
+                except (ReportError, TypeError) as exc:
+                    st.error(f"Could not prepare {kind.upper()}. {exc}")
+                else:
+                    prepared = _PreparedReport(session.binding, revision, data)
+                    st.session_state[cache_key] = prepared
+            if prepared is None:
+                st.button(
+                    f"Prepare {kind.upper()}",
+                    key=f"review_prepare_{kind}",
+                    on_click=_request_report,
+                    args=(kind,),
+                    width="stretch",
+                )
+            else:
+                if st.session_state.get(download_key):
+                    _retain_active_editor_selection()
+                st.download_button(
+                    f"Download {kind.upper()}",
+                    data=prepared.data,
+                    file_name=f"tallydiff_reconciliation.{kind}",
+                    mime=mime,
+                    key=download_key,
+                    on_click="ignore",
+                    icon=":material/download:",
+                    width="stretch",
+                )
+
+
+def _show_result_configuration(
     result: ReconciliationResult,
     mapping: ColumnMapping,
-    identity: str,
     name_a: str,
     name_b: str,
-    review_state: _ReviewRuntimeState | None = None,
 ) -> None:
-    session = None
-    if review_state is not None:
-        if review_state.binding.result is not result:
-            raise ReviewSessionError("review runtime must own the displayed result")
-        session = _ReviewRuntimeState.snapshot(review_state)
-    st.header("4. Review results")
-    st.caption("Configuration used for this reconciliation")
     st.text(f"File A: {name_a}\nFile B: {name_b}")
     st.text(
         "Key normalization: Exact — no transformations"
@@ -1951,6 +2151,37 @@ def _show_results(
             else "Secondary equality is evaluated only for deterministic one-row-per-side matches."
         )
 
+
+def _exception_csv(result: ReconciliationResult) -> bytes:
+    """Reuse one unfiltered financial export across filters and annotation edits."""
+    cached = st.session_state.get("_review_exception_csv")
+    if cached is None or cached[0] is not result:
+        cached = result, export_exceptions_csv(result)
+        st.session_state["_review_exception_csv"] = cached
+    return cached[1]
+
+
+def _show_results(
+    result: ReconciliationResult,
+    mapping: ColumnMapping,
+    identity: str,
+    name_a: str,
+    name_b: str,
+    review_state: _ReviewRuntimeState | None = None,
+    *,
+    report_inputs: tuple[_Input, _Input] | None = None,
+) -> None:
+    # A new Run clears the editor, so its tables and filters must also remount
+    # even when the configuration and every displayed row are identical.
+    identity = f"{identity}_{st.session_state.get('_run_sequence', 0)}"
+    session = None
+    if review_state is not None:
+        if review_state.binding.result is not result:
+            raise ReviewSessionError("review runtime must own the displayed result")
+        session = _ReviewRuntimeState.snapshot(review_state)
+    st.header("4. Review results", anchor="results")
+    with st.expander("Configuration used for this reconciliation", icon=":material/tune:"):
+        _show_result_configuration(result, mapping, name_a, name_b)
     a, b, difference = st.columns(3)
     a.metric("File A control total", display_amount(result.total_a))
     b.metric("File B control total", display_amount(result.total_b))
@@ -1987,8 +2218,7 @@ def _show_results(
     tolerated = result.tolerated_findings
     if not result.findings:
         st.info("Both files contain headers only; there are no data records to reconcile.")
-        return
-    if not exceptions:
+    elif not exceptions:
         if result.comparison_fields:
             st.success(
                 "Reconciled within configured amount tolerance. "
@@ -2006,25 +2236,44 @@ def _show_results(
                 else "All key groups match exactly. No exceptions to review."
             )
     elif result.control_difference == 0:
-        st.warning(f"Control totals agree, but {len(exceptions)} key groups still require review.")
+        st.warning(
+            "Control totals agree, but 1 key group still requires review."
+            if len(exceptions) == 1
+            else f"Control totals agree, but {len(exceptions)} key groups still require review."
+        )
     else:
-        st.warning(f"{len(exceptions)} key groups require review.")
-    if exceptions:
-        prepare_control = None
-        if session is not None:
+        st.warning(
+            "1 key group requires review."
+            if len(exceptions) == 1
+            else f"{len(exceptions)} key groups require review."
+        )
+    prepare_control = None
+    if session is not None:
+        if exceptions:
             _show_review_progress(session)
+        if report_inputs is not None:
+            panels = st.columns(2 if exceptions else 1, border=True)
+            with panels[0]:
+                _show_reports(report_inputs, mapping, session, review_state.annotation_revision)
+            if exceptions:
+                with panels[1]:
+                    prepare_control = _show_review_persistence(review_state)
+        elif exceptions:
             prepare_control = _show_review_persistence(review_state)
-        st.subheader("Exceptions")
+    if exceptions:
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.subheader("Exceptions", anchor="exceptions")
+            st.download_button(
+                "Download exception report",
+                data=_exception_csv(result),
+                file_name="tallydiff_exceptions.csv",
+                mime="text/csv; charset=utf-8",
+                key=f"download_{identity}",
+                on_click="ignore",
+                icon=":material/download:",
+            )
         st.caption(
             "Review filters affect the displayed table only. The exception export remains complete."
-        )
-        st.download_button(
-            "Download exception report",
-            data=export_exceptions_csv(result),
-            file_name="tallydiff_exceptions.csv",
-            mime="text/csv; charset=utf-8",
-            key=f"download_{identity}",
-            on_click="ignore",
         )
         has_note_editor = _show_exception_review(
             exceptions,
@@ -2032,13 +2281,18 @@ def _show_results(
             one_to_many_policy=result.one_to_many_policy,
             review_state=review_state,
         )
-        if prepare_control is not None and not has_note_editor:
-            with prepare_control:
-                st.button(
-                    "Prepare review downloads",
-                    key=_REVIEW_PREPARE_KEY,
-                    on_click=_request_review_downloads,
+        if prepare_control is not None:
+            if has_note_editor:
+                prepare_control.caption(
+                    "Use Prepare review downloads beside the selected note below."
                 )
+            else:
+                with prepare_control:
+                    st.button(
+                        "Prepare review downloads",
+                        key=_REVIEW_PREPARE_KEY,
+                        on_click=_request_review_downloads,
+                    )
     if tolerated:
         st.subheader("Within tolerance")
         st.metric(
@@ -2067,15 +2321,92 @@ def _show_results(
             _show_finding_table(exact, table_key=f"exact_{identity}")
 
 
-def main() -> None:
-    st.set_page_config(page_title="TallyDiff", layout="wide")
-    st.title("TallyDiff")
-    st.caption("Compare two CSV or XLSX exports and trace every exception to its source records.")
+def _navigate(step: str) -> None:
+    st.session_state.workflow = step
+
+
+def _parse_tolerance(text: str) -> Decimal:
+    amount = parse_amount(text)
+    if amount < 0:
+        raise AmountParseError("must be zero or greater")
+    return amount
+
+
+def _request_run() -> None:
+    # Clicking Run can submit an edit before the button's disabled state updates.
+    try:
+        _parse_tolerance(st.session_state.amount_tolerance)
+    except AmountParseError:
+        _navigate("Run")
+    else:
+        _navigate("Results")
+
+
+def _show_files() -> tuple[_Input | None, _Input | None]:
     st.header("1. Choose files")
     st.caption(
-        "UTF-8 CSV (with or without BOM), or structured XLSX with headers in row 1. "
-        "Choose one worksheet per workbook. Selected formulas are blocked; paste/export as values."
+        "Use UTF-8 CSV or XLSX with headers in row 1. Choose one worksheet per workbook. "
+        "Export formulas as values before uploading."
     )
+    sample = False
+    if not any(st.session_state.get(f"upload_{side}") is not None for side in ("A", "B")):
+        sample = st.toggle(
+            "Try sample files",
+            key="use_sample",
+            on_change=_switch_sample,
+            help="Explore six synthetic records. Switching back clears the sample and its review.",
+        )
+    left, right = st.columns(2)
+    with left.container(border=True):
+        file_a = _choose_file(Source.A, sample=sample)
+    with right.container(border=True):
+        file_b = _choose_file(Source.B, sample=sample)
+    if file_a is not None and file_b is not None:
+        st.button(
+            "Continue to mapping",
+            key="to_mapping",
+            type="primary",
+            icon=":material/arrow_forward:",
+            on_click=_navigate,
+            args=("Mapping",),
+        )
+    return file_a, file_b
+
+
+def _show_mapping(file_a: _Input, file_b: _Input) -> ColumnMapping:
+    columns_a, columns_b = file_a.columns, file_b.columns
+    st.header("2. Map columns")
+    if st.session_state.get("use_sample"):
+        st.info(
+            "For the example, pair Vendor ID with Supplier and Invoice Number with Invoice Ref. "
+            "Use Invoice Amount and Gross Amount for the amounts."
+        )
+    with st.expander("Explore mapping suggestions and column profiles", icon=":material/search:"):
+        _show_discovery(file_a, file_b)
+    with st.expander("Reuse a mapping profile", icon=":material/folder_open:"):
+        _profile_controls(columns_a, columns_b)
+    mapping = _map_columns(columns_a, columns_b)
+    problem = mapping.problem(columns_a, columns_b)
+    if problem:
+        st.info(problem)
+    st.button(
+        "Continue to run",
+        key="to_run",
+        type="primary",
+        disabled=problem is not None,
+        icon=":material/arrow_forward:",
+        on_click=_navigate,
+        args=("Run",),
+    )
+    return mapping
+
+
+def main() -> None:
+    st.set_page_config(page_title="TallyDiff", page_icon=":material/balance:", layout="wide")
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.title(":material/balance: TallyDiff", anchor=False)
+        st.badge("Local session", icon=":material/lock:", color="green")
+    st.caption("Compare two exports and trace each difference to the original records.")
     st.session_state.setdefault("key_count", 1)
     st.session_state.setdefault("comparison_count", 0)
     # Retain and synchronize these controls even during an absent-upload rerun.
@@ -2087,11 +2418,15 @@ def main() -> None:
     ):
         current = st.session_state.get(key)
         st.session_state[key] = default if current is None else current
-    left, right = st.columns(2)
-    with left:
-        file_a = _choose_file(Source.A)
-    with right:
-        file_b = _choose_file(Source.B)
+    # Mount every tab on each run. Skipping hidden tabs would let Streamlit
+    # discard their uploads, worksheet choices, mappings and review editors.
+    files, mapping_tab, run_tab, results = st.tabs(
+        ["Files", "Mapping", "Run", "Results"],
+        key="workflow",
+        on_change="rerun",
+    )
+    with files:
+        file_a, file_b = _show_files()
     if file_a is None or file_b is None:
         _clear_result()
         _clear_discovery_ui()
@@ -2102,16 +2437,126 @@ def main() -> None:
             st.session_state.pop("_discovery_pair", None)
         st.session_state.pop("_configuration_evidence", None)
         st.session_state.pop("_possible_key_differences", None)
-        st.info("Upload both files and select any required worksheets to map their columns.")
+        for tab in (mapping_tab, run_tab, results):
+            tab.info("Go to Files, upload both exports and select any required worksheets.")
         return
-    columns_a, columns_b = file_a.columns, file_b.columns
-    st.header("2. Map columns")
-    _show_discovery(file_a, file_b)
-    _profile_controls(columns_a, columns_b)
-    mapping = _map_columns(columns_a, columns_b)
-    key_normalization = _normalization_config()
+    with mapping_tab:
+        mapping = _show_mapping(file_a, file_b)
+        key_normalization = _normalization_config()
+    with run_tab:
+        _show_run(file_a, file_b, mapping, key_normalization, results)
+
+
+def _show_run_summary(
+    file_a: _Input,
+    file_b: _Input,
+    mapping: ColumnMapping,
+    key_normalization: KeyNormalizationConfig | None,
+) -> None:
+    # Never interpolate filenames or column names into Markdown.
+    with st.container(border=True):
+        left, right = st.columns(2)
+        for col, source, file, keys, amount, comparisons in (
+            (left, "A", file_a, mapping.keys_a, mapping.amount_a, mapping.comparisons_a),
+            (right, "B", file_b, mapping.keys_b, mapping.amount_b, mapping.comparisons_b),
+        ):
+            col.caption(f"File {source} · {file.discovery.profile.row_count:,} rows")
+            lines = [file.label]
+            lines.extend(f"Key {index}: {key}" for index, key in enumerate(keys, 1))
+            lines.append(f"Amount: {amount}")
+            lines.extend(f"Compare {index}: {field}" for index, field in enumerate(comparisons, 1))
+            col.text("\n".join(lines))
+        if key_normalization is not None:
+            for index, rules in enumerate(key_normalization.component_rules, 1):
+                enabled = [
+                    label for name, label in NORMALIZATION_LABELS.items() if getattr(rules, name)
+                ]
+                if enabled:
+                    st.caption(f"Key {index} normalization · {', '.join(enabled)}")
+
+
+def _run_and_bind(
+    file_a: _Input,
+    file_b: _Input,
+    mapping: ColumnMapping,
+    mode: ReconciliationMode,
+    amount_tolerance: Decimal,
+    key_normalization: KeyNormalizationConfig | None,
+) -> ReviewBinding | None:
+    """Compute a candidate without touching the current run or its saved review."""
+    records = []
+    for source, input_file, keys, amount, comparisons in (
+        (Source.A, file_a, mapping.keys_a, mapping.amount_a, mapping.comparisons_a),
+        (Source.B, file_b, mapping.keys_b, mapping.amount_b, mapping.comparisons_b),
+    ):
+        try:
+            if input_file.input_format == "csv":
+                parsed = ingest_csv(
+                    input_file.text,
+                    source=source,
+                    key_columns=keys,
+                    amount_column=amount,
+                    comparison_columns=comparisons,
+                )
+            else:
+                parsed = ingest_xlsx(
+                    input_file.data,
+                    source=source,
+                    worksheet=input_file.worksheet,
+                    key_columns=keys,
+                    amount_column=amount,
+                    comparison_columns=comparisons,
+                )
+            records.append(parsed)
+        except IngestionError as exc:
+            st.error(str(exc))
+    if len(records) != 2:
+        return None
+    try:
+        result = reconcile(
+            records[0],
+            records[1],
+            amount_tolerance=amount_tolerance,
+            mode=mode,
+            key_normalization=key_normalization,
+            comparison_fields=mapping.comparison_fields,
+        )
+    except NormalizationCollisionError as exc:
+        _show_normalization_collisions(exc)
+    except KeyNormalizationError as exc:
+        st.error(f"Key normalization blocked: {exc}")
+    except ReconciliationIntegrityError as exc:
+        st.error(f"Reconciliation integrity check failed: {exc}")
+    else:
+        try:
+            return bind_review_result(
+                result,
+                data_a=file_a.data,
+                data_b=file_b.data,
+                mapping=mapping,
+                format_a=file_a.input_format,
+                format_b=file_b.input_format,
+                worksheet_a=file_a.worksheet,
+                worksheet_b=file_b.worksheet,
+            )
+        except ReviewSessionError as exc:
+            st.error(f"Review binding integrity check failed: {exc}")
+    return None
+
+
+def _show_run(
+    file_a: _Input,
+    file_b: _Input,
+    mapping: ColumnMapping,
+    key_normalization: KeyNormalizationConfig | None,
+    results: DeltaGenerator,
+) -> None:
     st.header("3. Run reconciliation")
-    mode = st.radio(
+    columns_a, columns_b = file_a.columns, file_b.columns
+    if mapping.problem(columns_a, columns_b) is None:
+        _show_run_summary(file_a, file_b, mapping, key_normalization)
+    mode_panel, tolerance_panel = st.columns([3, 1])
+    mode = mode_panel.radio(
         "Reconciliation mode",
         (
             ReconciliationMode.UNIQUE,
@@ -2143,7 +2588,7 @@ def main() -> None:
             "as NOT_COMPARABLE. Secondary fields do not select, rank, or disambiguate "
             "financial subsets."
         )
-    tolerance_text = st.text_input(
+    tolerance_text = tolerance_panel.text_input(
         "Amount tolerance",
         value=None,
         key="amount_tolerance",
@@ -2159,9 +2604,7 @@ def main() -> None:
             "remain Amount mismatch even when their residual delta is within tolerance."
         )
     try:
-        amount_tolerance = parse_amount(tolerance_text)
-        if amount_tolerance < 0:
-            raise AmountParseError("must be zero or greater")
+        amount_tolerance = _parse_tolerance(tolerance_text)
     except AmountParseError as exc:
         st.error(f"Amount tolerance: {exc}.")
         amount_tolerance = None
@@ -2186,119 +2629,79 @@ def main() -> None:
     if problem or identity is None or completed is None or completed[0] != identity:
         _clear_result()
     if problem:
-        st.info(problem)
-    elif amount_tolerance is not None:
-        st.download_button(
-            "Download mapping profile",
-            data=export_mapping_profile(
-                mapping,
-                amount_tolerance=amount_tolerance,
-                reconciliation_mode=mode,
-                key_normalization=key_normalization,
-            ),
-            file_name="tallydiff_profile.json",
-            mime="application/json",
-            key="download_profile",
-            on_click="ignore",
-        )
+        st.info(f"Return to Mapping. {problem}")
     _show_configuration_diagnostics(file_a, file_b, mapping, mode, key_normalization)
-    if st.button(
-        "Run reconciliation",
-        type="primary",
-        key="run",
-        disabled=problem is not None or amount_tolerance is None,
-    ):
-        # Preserve only a local reference while removing active ownership. A new
-        # successful binding must verify equivalence before these reviews return.
-        previous_review_state = st.session_state.get(_REVIEW_STATE_KEY)
-        _clear_result()
-        records = []
-        for source, input_file, keys, amount, comparisons in (
-            (Source.A, file_a, mapping.keys_a, mapping.amount_a, mapping.comparisons_a),
-            (Source.B, file_b, mapping.keys_b, mapping.amount_b, mapping.comparisons_b),
-        ):
-            try:
-                if input_file.input_format == "csv":
-                    parsed = ingest_csv(
-                        input_file.text,
-                        source=source,
-                        key_columns=keys,
-                        amount_column=amount,
-                        comparison_columns=comparisons,
-                    )
-                else:
-                    parsed = ingest_xlsx(
-                        input_file.data,
-                        source=source,
-                        worksheet=input_file.worksheet,
-                        key_columns=keys,
-                        amount_column=amount,
-                        comparison_columns=comparisons,
-                    )
-                records.append(parsed)
-            except IngestionError as exc:
-                st.error(str(exc))
-        if len(records) == 2:
-            try:
-                result = reconcile(
-                    records[0],
-                    records[1],
+    with st.container(horizontal=True):
+        run = st.button(
+            "Run reconciliation",
+            type="primary",
+            key="run",
+            icon=":material/play_arrow:",
+            disabled=problem is not None or amount_tolerance is None,
+            on_click=_request_run,
+        )
+        if not problem and amount_tolerance is not None:
+            st.download_button(
+                "Download mapping profile",
+                data=export_mapping_profile(
+                    mapping,
                     amount_tolerance=amount_tolerance,
-                    mode=mode,
+                    reconciliation_mode=mode,
                     key_normalization=key_normalization,
-                    comparison_fields=mapping.comparison_fields,
-                )
-            except NormalizationCollisionError as exc:
-                _show_normalization_collisions(exc)
-            except KeyNormalizationError as exc:
-                st.error(f"Key normalization blocked: {exc}")
-            except ReconciliationIntegrityError as exc:
-                st.error(f"Reconciliation integrity check failed: {exc}")
-            else:
-                try:
-                    binding = bind_review_result(
-                        result,
-                        data_a=file_a.data,
-                        data_b=file_b.data,
-                        mapping=mapping,
-                        format_a=file_a.input_format,
-                        format_b=file_b.input_format,
-                        worksheet_a=file_a.worksheet,
-                        worksheet_b=file_b.worksheet,
-                    )
-                except ReviewSessionError as exc:
-                    st.error(f"Review binding integrity check failed: {exc}")
-                else:
-                    runtime = _adopt_review_binding(binding, previous_review_state)
-                    st.session_state[_REVIEW_BINDING_KEY] = binding
-                    st.session_state[_REVIEW_STATE_KEY] = runtime
-                    st.session_state.completed = (identity, result)
-    _prepare_requested_review_downloads()
-    completed = st.session_state.get("completed")
-    if completed is not None and completed[0] == identity:
-        persistence_error = st.session_state.get(_REVIEW_IMPORT_ERROR_KEY) or st.session_state.get(
-            _REVIEW_PREPARE_ERROR_KEY
-        )
-        if persistence_error is not None:
+                ),
+                file_name="tallydiff_profile.json",
+                mime="application/json",
+                key="download_profile",
+                on_click="ignore",
+            )
+    with results:
+        if run and problem is None and amount_tolerance is not None:
+            # A tab change can interrupt a long same-configuration run. Keep its
+            # committed review available until a replacement or a genuine failure.
+            previous = st.session_state.get(_REVIEW_STATE_KEY)
             try:
-                _active_review_runtime()
-            except ReviewSessionError:
-                # Do not let ordinary Stage-5 recovery replace corrupt annotations
-                # after an explicit persistence failure. Keep the error visible until
-                # a valid explicit Run or repair; financial evidence stays available.
-                st.error(persistence_error)
-                _show_results(completed[1], mapping, identity, file_a.label, file_b.label)
+                binding = _run_and_bind(
+                    file_a, file_b, mapping, mode, amount_tolerance, key_normalization
+                )
+                runtime = _adopt_review_binding(binding, previous) if binding is not None else None
+            except Exception:
+                _clear_result()
+                raise
+            _clear_result()
+            if runtime is not None:
+                _install_review_state(runtime)
+                st.session_state.completed = (identity, runtime.binding.result)
+        _prepare_requested_review_downloads()
+        completed = st.session_state.get("completed")
+        if completed is not None and completed[0] == identity:
+            persistence_error = st.session_state.get(
+                _REVIEW_IMPORT_ERROR_KEY
+            ) or st.session_state.get(_REVIEW_PREPARE_ERROR_KEY)
+            if persistence_error is not None:
+                try:
+                    _active_review_runtime()
+                except ReviewSessionError:
+                    # Do not let ordinary Stage-5 recovery replace corrupt annotations
+                    # after an explicit persistence failure. Keep the error visible until
+                    # a valid explicit Run or repair; financial evidence stays available.
+                    st.error(persistence_error)
+                    _show_results(completed[1], mapping, identity, file_a.label, file_b.label)
+                    return
+            if not _ensure_review_state(completed[1]):
                 return
-        if not _ensure_review_state(completed[1]):
-            return
-        _show_results(
-            completed[1],
-            mapping,
-            identity,
-            file_a.label,
-            file_b.label,
-            review_state=st.session_state[_REVIEW_STATE_KEY],
-        )
+            _show_results(
+                completed[1],
+                mapping,
+                identity,
+                file_a.label,
+                file_b.label,
+                review_state=st.session_state[_REVIEW_STATE_KEY],
+                report_inputs=(file_a, file_b),
+            )
+        elif run:
+            st.caption("Resolve the issue above, then return to Run and try again.")
+        else:
+            st.info("Complete your mapping and select Run reconciliation on the Run tab.")
 
 
 if __name__ == "__main__":
