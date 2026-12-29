@@ -1,0 +1,31 @@
+{
+  "format": "tallydiff-mapping-profile",
+  "version": 5,
+  "key_pairs": [
+    {
+      "file_a": "Invoice",
+      "file_b": "Ref"
+    }
+  ],
+  "amount_columns": {
+    "file_a": "Due",
+    "file_b": "Paid"
+  },
+  "amount_tolerance": "0.0100",
+  "reconciliation_mode": "bounded_one_to_many",
+  "key_normalization": [
+    {
+      "casefold": true,
+      "collapse_whitespace": false,
+      "remove_punctuation": false,
+      "strip_leading_zeros": false
+    }
+  ],
+  "comparison_fields": [
+    {
+      "file_a": "Team",
+      "file_b": "Dept"
+    }
+  ],
+  "one_to_many_policy": "exact_unique_v1"
+}

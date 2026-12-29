@@ -1,0 +1,4 @@
+# Review identity includes the exact input bytes, including newline style.
+tests/fixtures/upgrade/*.csv text eol=lf
+tests/fixtures/upgrade/*.json text eol=lf
+tests/fixtures/upgrade/*.xlsx binary

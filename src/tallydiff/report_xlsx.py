@@ -403,8 +403,8 @@ def _summary(report: ReportSnapshot) -> list[tuple]:
             ),
             (
                 "Format compatibility",
-                "Workbook format v1 is a pre-release format, "
-                "without permanent v1.0 compatibility commitments.",
+                "Check the workbook format version before importing sheets or columns. "
+                "The application version identifies the software that created this file.",
             ),
         )
     )

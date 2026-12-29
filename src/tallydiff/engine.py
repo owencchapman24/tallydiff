@@ -66,7 +66,8 @@ def reconcile(
     Inputs are snapshotted once so validation cannot consume one-pass iterables.
     None for key_normalization preserves exact matching. An explicit configuration
     applies explicit rules to matching keys only; findings retain original records.
-    Source integrity and all key arities are validated before normalization.
+    Use the same key width across both sources. With normalization enabled,
+    every key is checked against the rule count before normalization.
     Blank components fail with source/row/component context. Same-source collisions
     in either input block all modes, retaining evidence for both files in a
     NormalizationCollisionError before any findings or result are constructed.

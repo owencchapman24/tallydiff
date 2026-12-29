@@ -78,6 +78,10 @@ class ReviewSessionError(ValueError):
     """An expected review binding or persisted-session validation failure."""
 
 
+class _ReviewExportTooLarge(ReviewSessionError):
+    """A valid session exceeds the JSON export limit. Other exports may still fit."""
+
+
 def _validate_note(note: str) -> None:
     if not isinstance(note, str):
         raise TypeError("note must be a str")
@@ -730,7 +734,8 @@ def export_review_session(session: ReviewSession) -> bytes:
     data = (
         json.dumps(document, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n"
     ).encode("utf-8")
-    _require(len(data) <= _MAX_SESSION_BYTES, "review session export exceeds the byte-size limit")
+    if len(data) > _MAX_SESSION_BYTES:
+        raise _ReviewExportTooLarge("review session export exceeds the byte-size limit")
     return data
 
 

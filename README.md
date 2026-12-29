@@ -15,6 +15,11 @@ are unchanged from v0.8.0.
 [Quick start](#quick-start) · [Try an example](#sample-workflow) ·
 [More demos](docs/demo.md) · [Choose a report](#reports-and-downloads)
 
+The current tagged release is [v0.9.0](https://github.com/owencchapman24/tallydiff/tree/v0.9.0).
+For the v1.0 development work, see the [release audit](docs/v1-readiness.md),
+[reconciliation rules](docs/reconciliation.md) and
+[saved-file compatibility plan](docs/compatibility.md).
+
 ## What you can compare
 
 - **CSV and XLSX inputs**, including CSV ↔ XLSX in either direction. Select one
@@ -175,7 +180,9 @@ invalidates prepared reports that include it. Prepare those files again to
 use the latest edits. A new run resets report inclusion to off.
 
 **Prepare review downloads** saves the current valid note and prepares the
-reviewed CSV and session JSON. You still need to download the files.
+reviewed CSV and session JSON. You still need to download the files. If the
+session exceeds **64 MiB**, save the reviewed CSV first. It contains the full
+review but cannot restore a session. Shortening long notes may make the JSON fit.
 Keep reports and sessions private when they include sensitive data.
 
 ## Reconciliation Discovery — v0.8.0
@@ -206,7 +213,13 @@ numeric identifiers can also parse as amounts. No duplicate source rows are drop
 
 ### Deterministic mapping suggestions and adoption
 
-Key suggestions evaluate **all single-column pairs**. Evidence order is positive
+The app ranks candidates automatically for up to **1,024 column pairs**
+(column count in A × column count in B). For example, 32 × 32 qualifies.
+Above that limit, choose columns manually or apply a saved mapping profile.
+Column profiles and diagnostics for your selections remain available. This
+budget applies only to automatic suggestions in the UI.
+
+When ranking runs, key suggestions evaluate **all single-column pairs**. Evidence order is positive
 baseline overlap, the smaller directional overlap/eligible-row ratio, the smaller
 eligible/total-row ratio, the smaller distinct-key/eligible-row ratio, distinct
 overlap count, nonempty exact-header matches, shared header tokens, then lower key
@@ -888,7 +901,9 @@ reviews. The deterministic binding covers exact source bytes, input formats and
 worksheets, configuration, and completed result evidence. Byte-identical renamed
 inputs can restore after the equivalent rerun; changed source bytes,
 configuration, or result evidence are rejected. Review-session documents are
-limited to **64 MiB**.
+limited to **64 MiB**. If a valid session exceeds that limit on export, the
+app offers only the reviewed CSV and explains how to retry. This fallback
+does not apply to invalid notes, failed validation or mismatched inputs.
 
 There is no automatic database, cloud, browser, or disk persistence: uploaded
 files and review state are not automatically written to disk or external
@@ -1028,8 +1043,9 @@ lists the wheel's runtime modules individually, including both normalization
 modules, plus metadata. The sdist also explicitly lists each runtime module,
 excluding arbitrary package-local files even if they have a `.py` extension. The source distribution
 retains source, tests, developer scripts, project metadata, README, synthetic
-samples, the [historical screenshot](docs/tallydiff-demo.png), demo and launcher
-guides, CI workflow and local Streamlit configuration.
+samples, the [historical screenshot](docs/tallydiff-demo.png), guides, CI workflow
+and local Streamlit configuration. Only individually named synthetic samples
+and saved-file fixtures are included from their data directories.
 
 Build exclusions also reject `%SystemDrive%/`, `benchmark_output/`, caches, build
 output, virtual environments, review patches, and IDE files, even when present in
@@ -1050,7 +1066,9 @@ and that run's wheel with `--no-deps`, then executes a copied
 `scripts/review_smoke.py` with Python's `-I` isolation flag from outside the
 checkout. The smoke checks installed-package provenance and version, review
 round trips/exports, bounded correspondence, and mapping-profile v5 using only
-public APIs.
+public APIs. CI also invokes both launcher help commands and replays the
+[saved-file upgrade tests](tests/test_release_compatibility.py) against the
+installed wheel.
 There is no deployment or publishing step.
 
 Tests cover all three modes, grouped cardinalities and evidence, row accounting and
@@ -1705,8 +1723,9 @@ snapshot built above, including all findings and original source records. It
 validates a separate snapshot copy under the reporting rules and leaves the
 input, record identities, categories, binding and optional review session intact.
 It does not ingest, reconcile, discover, search subsets, bind again, or persist
-files. Workbook format **1** is a pre-release format with no permanent v1.0
-compatibility commitment.
+files. Workbook format **1** identifies the worksheet layout and encoding
+independently of the software version. See the proposed
+[compatibility policy](docs/compatibility.md#reports).
 
 The fixed worksheet order and row-1 schemas are:
 
@@ -1881,7 +1900,9 @@ every group, including accepted variances.
   values; floats, other numeric types, NaN, and infinity are rejected.
 - Each row has a `Source` enum member, a positive integer source row number, and a
   nonempty tuple of nonblank strings as its key. Row numbers must be unique within
-  each file; the same row number may appear in both files.
+  each file; the same row number may appear in both files. Use the same key
+  width across both sources. Without normalization, direct Python calls compare
+  different-width tuples as distinct keys, but reports require a shared mapping.
 - With `key_normalization=None`, engine keys are compared exactly, without trimming
   or case conversion. Optional normalization changes finding matching keys only;
   original record keys and raw fields remain immutable evidence.
@@ -2060,8 +2081,9 @@ when ingesting CSV). No malformed amount is converted to zero.
   syntax. There is no locale inference, currency conversion, automatic sign
   correction or exchange-rate lookup.
 - Discovery suggests bounded, deterministic mappings but never adopts them
-  automatically or establishes accounting meaning. All single-column pairs are
-  evaluated; top-eight seeds and at most 64 composite evaluations do not exhaust
+  automatically or establishes accounting meaning. The UI skips automatic
+  ranking above 1,024 column pairs. When ranking runs, top-eight seeds and
+  at most 64 composite evaluations do not exhaust
   arbitrary key mappings. Evidence ranks and ties are not confidence estimates;
   numeric identifiers can be amount candidates. Manual mapping/profile adoption
   remains explicit. Normalization is opt-in per

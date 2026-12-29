@@ -1,5 +1,6 @@
 """Acceptance checks across the four mounted Streamlit steps."""
 
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -11,12 +12,46 @@ from test_app import (
     _uploaded_app,
     _worksheet,
 )
+from test_app_review import _select, _widget
+from test_app_review_persistence import _apply, _prepare
 
 import tallydiff
 import tallydiff.app as ui
 from tallydiff import Source
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_released_review_requires_the_original_sheet_and_restores_exact_notes():
+    fixtures = ROOT / "tests" / "fixtures" / "upgrade"
+    app = _uploaded_app(
+        (fixtures / "invoices.xlsx").read_bytes(),
+        (fixtures / "payments.csv").read_bytes(),
+        name_a="renamed.xlsx",
+    )
+    profile = (fixtures / "profile-v0.9.0.json").read_bytes()
+    session = (fixtures / "review-v0.9.0.json").read_bytes()
+    for sheet in ("Archive", "Current"):
+        _worksheet(app, "A").set_value(sheet).run()
+        app.button(key="to_mapping").click().run()
+        app.file_uploader(key="profile_upload").set_value(
+            ("profile.json", profile, "application/json")
+        ).run()
+        app.button(key="apply_profile").click().run()
+        app.button(key="to_run").click().run()
+        app.button(key="run").click().run()
+        assert app.session_state.completed[1].control_difference == Decimal("0.01")
+        _apply(app, session)
+        if sheet == "Archive":
+            assert any("fingerprint" in error.value for error in app.error)
+            assert _prepare(app).session_json != session
+            app.session_state.workflow = "Files"
+            app.run()
+
+    assert not app.error and any("Review session applied" in msg.value for msg in app.success)
+    _select(app, 1)
+    assert _widget(app, "Analyst note").value == "Check Ops vs Support.\nContact Renée."
+    assert _prepare(app).session_json == session
 
 
 def test_entering_sample_mode_drops_cached_workbook_bytes(xlsx_bytes):

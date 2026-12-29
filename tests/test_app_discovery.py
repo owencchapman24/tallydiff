@@ -352,6 +352,71 @@ def test_upload_bytes_reset_old_candidate_indices_and_manual_mapping():
     assert not app.success
 
 
+def _wide_csv(width, amount):
+    columns = ["id", *(f"extra{i}" for i in range(width - 2)), "amount"]
+    return (",".join(columns) + "\nINV" + "," * (width - 1) + f"{amount}\n").encode()
+
+
+def test_automatic_pair_budget_crossed_both_ways_preserves_manual_workflow(discovery_calls):
+    # An asymmetric pair at the inclusive boundary still gets both kinds of suggestions.
+    original = _wide_csv(64, 9)
+    app = _uploaded_app(_wide_csv(16, 10), original)
+    previous = _bundle(app)
+    assert previous.keys.evaluated_single_count == previous.amounts.evaluated_count == 1024
+    _select_key(app, (("id", "id"),))
+    _select_amount(app, "amount", "amount")
+    app.file_uploader(key="upload_B").set_value(("wide.csv", _wide_csv(65, 9), "text/csv")).run()
+    assert not app.exception
+    assert "_discovery_pair" not in app.session_state
+    assert app.session_state.get("discovery_key_candidate") is None
+    assert app.session_state.get("discovery_amount_candidate") is None
+    assert not any(w.key.startswith("discovery_") for w in (*app.button, *app.selectbox))
+    assert "Automatic suggestions skipped for 1,040 column pairs (limit 1,024)" in _messages(app)
+    assert "Choose columns below or apply a profile" in _messages(app)
+    assert [len(t.value) for t in app.table if "Blank rows" in t.value.columns] == [16, 65]
+    app.button(key="to_mapping").click().run()
+    _simple_mapping(app)
+    assert _has_configuration_diagnostics(app)
+    app.button(key="to_run").click().run()
+    app.button(key="run").click().run()
+    assert not app.exception and app.session_state.workflow == "Results"
+    assert app.session_state.completed[1].control_difference == 1
+    assert discovery_calls[("suggest_key_mappings", None)] == 1
+    assert discovery_calls[("suggest_amount_mappings", None)] == 1
+
+    app.file_uploader(key="upload_B").set_value(("original.csv", original, "text/csv")).run()
+    _assert_no_result(app)
+    assert "suggestions skipped" not in _messages(app)
+    assert _bundle(app) is not previous
+    assert _key_selector(app).value is _amount_selector(app).value is None
+    assert discovery_calls[("suggest_key_mappings", None)] == 2
+    assert discovery_calls[("suggest_amount_mappings", None)] == 2
+
+
+def test_wide_mixed_inputs_support_profiles_without_evaluating_tied_pairs(
+    xlsx_bytes, discovery_calls
+):
+    columns = [f"ledger{i}" for i in range(64)]
+    data_a = (",".join(columns) + "\n" + ",".join(["1"] * 64) + "\n").encode()
+    data_b = xlsx_bytes({"Receipts": [[f"other{i}" for i in range(64)], [1] * 64]})
+    app = _uploaded_app(data_a, data_b, name_b="receipts.xlsx")
+    assert "4,096 column pairs" in _messages(app)
+    mapping = ColumnMapping((("ledger62", "other62"),), "ledger63", "other63")
+    profile = export_mapping_profile(mapping, amount_tolerance=Decimal("0.0100"))
+    app.file_uploader(key="profile_upload").set_value(
+        ("mapping.json", profile, "application/json")
+    ).run()
+    app.button(key="apply_profile").click().run()
+    assert _has_configuration_diagnostics(app)
+    assert app.text_input(key="amount_tolerance").value == "0.0100"
+    assert app.selectbox(key="map_amount_b").value == "other63"
+    app.button(key="run").click().run()
+    assert not app.exception and not app.error
+    assert app.session_state.completed[1].total_a == app.session_state.completed[1].total_b == 1
+    assert "_discovery_pair" not in app.session_state
+    assert discovery_calls == {("discover_csv", Source.A): 1, ("discover_xlsx", Source.B): 1}
+
+
 def test_multi_worksheet_choice_is_explicit_and_changes_reset_candidates(xlsx_bytes):
     data = xlsx_bytes(
         {"One": [["id", "amount"], ["INV", 1]], "Two": [["other", "gross"], ["INV", 2]]}

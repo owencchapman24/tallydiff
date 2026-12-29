@@ -204,6 +204,8 @@ def test_all_modes_keep_independent_controls_counts_and_complete_source_populati
     with _book(payload) as book:
         assert book.sheetnames == SHEETS
         summary = _metrics(book["Summary"])
+        assert summary["Workbook format version"].value == 1
+        assert _json(summary["Application version"]) == report.application_version
         expected = {
             "File A control total": "23.00",
             "File B control total": "18.01",

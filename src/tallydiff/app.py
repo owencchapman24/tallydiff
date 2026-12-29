@@ -92,6 +92,7 @@ from tallydiff.presentation import (
     review_exceptions,
     review_finding_rows,
 )
+from tallydiff.review import _ReviewExportTooLarge
 
 _NORMALIZATION_HELP = {
     "casefold": "Compare letter case with Unicode casefolding. Accents are preserved.",
@@ -115,6 +116,10 @@ _REVIEW_PREPARE_ERROR_KEY = "_review_prepare_error"
 _REVIEW_IMPORT_ERROR_KEY = "_review_import_error"
 _REVIEW_APPLY_NOTICE_KEY = "_review_apply_notice"
 _REVIEW_DOWNLOAD_CSV_KEY = "review_download_csv"
+_CSV_IMPORT_HELP = (
+    "If you open a CSV in a spreadsheet, import the columns as text and disable formula "
+    "evaluation. Source fields can contain formula-like text."
+)
 _REVIEW_DOWNLOAD_SESSION_KEY = "review_download_session"
 _REPORT_REQUEST_KEY = "_review_report_request"
 _REPORT_ANNOTATIONS_KEY = "review_report_annotations"
@@ -135,7 +140,7 @@ class _PreparedReviewDownloads:
 
     result_fingerprint: str
     annotation_revision: int
-    session_json: bytes
+    session_json: bytes | None
     reviewed_csv: bytes
 
 
@@ -262,10 +267,13 @@ def _apply_review_session(runtime: _ReviewRuntimeState, data: bytes) -> None:
 
 
 def _prepare_review_downloads(runtime: _ReviewRuntimeState) -> _PreparedReviewDownloads:
-    """Build both complete artifacts only from a validated committed snapshot."""
+    """Prepare a complete review. Only an oversized JSON export can be omitted."""
 
     session = _ReviewRuntimeState.snapshot(runtime)
-    session_json = export_review_session(session)
+    try:
+        session_json = export_review_session(session)
+    except _ReviewExportTooLarge:
+        session_json = None
     reviewed_csv = export_reviewed_exceptions_csv(runtime.binding, session)
     return _PreparedReviewDownloads(
         runtime.binding.result_fingerprint,
@@ -356,8 +364,7 @@ def _show_review_persistence(runtime: _ReviewRuntimeState) -> DeltaGenerator:
     st.subheader("Review session", anchor="review-session")
     st.caption(
         "Review changes are kept in this session. Prepare review downloads saves the selected "
-        "note and prepares all exceptions. Download the JSON to resume later or the CSV "
-        "to share your review."
+        "note and includes all exceptions, even those hidden by filters."
     )
     with st.expander("Resume a saved review", icon=":material/folder_open:"):
         st.caption(
@@ -393,19 +400,28 @@ def _show_review_persistence(runtime: _ReviewRuntimeState) -> DeltaGenerator:
             _REVIEW_DOWNLOAD_SESSION_KEY
         ):
             _retain_active_editor_selection()
-        st.caption("Both files are ready. They include saved notes and all dispositions.")
-        session, reviewed = st.columns(2)
-        with session:
-            st.download_button(
-                "Download review session",
-                data=prepared.session_json,
-                file_name="tallydiff_review_session.json",
-                mime="application/json",
-                key=_REVIEW_DOWNLOAD_SESSION_KEY,
-                on_click="ignore",
-                icon=":material/download:",
-                width="stretch",
+        if prepared.session_json is None:
+            st.warning(
+                "Review session JSON is unavailable because it exceeds the size limit. "
+                "The reviewed CSV includes every saved note and disposition, but cannot "
+                "restore this session. Download the CSV first. To retry JSON, shorten notes "
+                "and prepare the downloads again."
             )
+            reviewed = st.container()
+        else:
+            st.caption("Download the JSON to resume later or the CSV to share your review.")
+            session, reviewed = st.columns(2)
+            with session:
+                st.download_button(
+                    "Download review session",
+                    data=prepared.session_json,
+                    file_name="tallydiff_review_session.json",
+                    mime="application/json",
+                    key=_REVIEW_DOWNLOAD_SESSION_KEY,
+                    on_click="ignore",
+                    icon=":material/download:",
+                    width="stretch",
+                )
         with reviewed:
             st.download_button(
                 "Download reviewed exception report",
@@ -413,6 +429,7 @@ def _show_review_persistence(runtime: _ReviewRuntimeState) -> DeltaGenerator:
                 file_name="tallydiff_reviewed_exceptions.csv",
                 mime="text/csv; charset=utf-8",
                 key=_REVIEW_DOWNLOAD_CSV_KEY,
+                help=_CSV_IMPORT_HELP,
                 on_click="ignore",
                 icon=":material/download:",
                 width="stretch",
@@ -631,8 +648,12 @@ def _show_analyst_review(finding: ReconciliationFinding, runtime: _ReviewRuntime
         )
     elif saved or prepared:
         st.caption("Note saved.")
-        if prepared and _current_prepared_review_downloads(runtime) is not None:
-            st.markdown("[Download your review files](#review-session)")
+        downloads = _current_prepared_review_downloads(runtime) if prepared else None
+        if downloads is not None:
+            if downloads.session_json is None:
+                st.markdown("[Download your reviewed CSV](#review-session) · JSON unavailable")
+            else:
+                st.markdown("[Download your review files](#review-session)")
 
 
 def _show_review_progress(session: ReviewSession) -> None:
@@ -765,7 +786,16 @@ def _cached_discovery(
     return cached
 
 
-def _cached_suggestions(file_a: _Input, file_b: _Input) -> _DiscoveryPairCache:
+# Both rankers examine every A × B column pair and retain complete leading ties.
+# Limit automatic UI work before ranking, even when the expander is collapsed.
+_MAX_AUTOMATIC_COLUMN_PAIRS = 1_024
+
+
+def _cached_suggestions(file_a: _Input, file_b: _Input) -> _DiscoveryPairCache | None:
+    if len(file_a.columns) * len(file_b.columns) > _MAX_AUTOMATIC_COLUMN_PAIRS:
+        _clear_discovery_ui()
+        st.session_state.pop("_discovery_pair", None)
+        return None
     identity = tuple(
         _discovery_identity(
             file.discovery.profile.source, file.data, file.input_format, file.worksheet
@@ -1017,13 +1047,14 @@ def _apply_amount_suggestion(suggestion: AmountMappingSuggestion) -> None:
     )
 
 
-def _show_discovery(file_a: _Input, file_b: _Input) -> None:
-    bundle = _cached_suggestions(file_a, file_b)
+def _show_discovery(file_a: _Input, file_b: _Input, bundle: _DiscoveryPairCache | None) -> None:
     st.subheader("Discovery — advisory")
-    st.caption(
-        "TallyDiff profiles the uploaded data and ranks mapping candidates using deterministic "
-        "evidence. Suggestions are not accounting decisions and are never applied automatically."
-    )
+    if bundle is not None:
+        st.caption(
+            "TallyDiff profiles the uploaded data and ranks mapping candidates using deterministic "
+            "evidence. Suggestions are not accounting decisions and are never applied "
+            "automatically."
+        )
     st.caption(
         "A candidate amount total is available only when every row parses under amount semantics. "
         "This does not establish that the column is an amount field. — means unavailable."
@@ -1037,6 +1068,8 @@ def _show_discovery(file_a: _Input, file_b: _Input) -> None:
             )
             st.table(_profile_rows(file.discovery))
 
+    if bundle is None:
+        return
     keys = bundle.keys
     st.subheader("Key mapping candidates")
     if keys.leading_count == 1:
@@ -2269,6 +2302,7 @@ def _show_results(
                 file_name="tallydiff_exceptions.csv",
                 mime="text/csv; charset=utf-8",
                 key=f"download_{identity}",
+                help=_CSV_IMPORT_HELP,
                 on_click="ignore",
                 icon=":material/download:",
             )
@@ -2381,8 +2415,16 @@ def _show_mapping(file_a: _Input, file_b: _Input) -> ColumnMapping:
             "For the example, pair Vendor ID with Supplier and Invoice Number with Invoice Ref. "
             "Use Invoice Amount and Gross Amount for the amounts."
         )
-    with st.expander("Explore mapping suggestions and column profiles", icon=":material/search:"):
-        _show_discovery(file_a, file_b)
+    bundle = _cached_suggestions(file_a, file_b)
+    label = "Explore mapping suggestions and column profiles"
+    if bundle is None:
+        label = "Explore column profiles"
+        st.info(
+            f"Automatic suggestions skipped for {len(columns_a) * len(columns_b):,} column pairs "
+            f"(limit {_MAX_AUTOMATIC_COLUMN_PAIRS:,}). Choose columns below or apply a profile."
+        )
+    with st.expander(label, icon=":material/search:"):
+        _show_discovery(file_a, file_b, bundle)
     with st.expander("Reuse a mapping profile", icon=":material/folder_open:"):
         _profile_controls(columns_a, columns_b)
     mapping = _map_columns(columns_a, columns_b)

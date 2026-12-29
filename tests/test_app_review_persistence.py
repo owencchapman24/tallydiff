@@ -39,6 +39,7 @@ import tallydiff.app as ui
 import tallydiff.engine as engine
 import tallydiff.ingest as ingest
 import tallydiff.normalization as normalization
+import tallydiff.review as review
 import tallydiff.subset_matching as subset_matching
 from tallydiff import (
     FindingReview,
@@ -641,6 +642,105 @@ def test_native_form_prepare_commits_submitted_note_before_snapshot():
         runtime.binding, runtime.snapshot()
     )
     assert _rows(prepared.reviewed_csv)[1][-1] == "Note: =1+2\nFollow-up café"
+
+
+def _size_warnings(app):
+    return [w.value for w in app.warning if "Review session JSON is unavailable" in w.value]
+
+
+def test_oversized_json_keeps_complete_reviewed_csv_and_recovers_at_boundary(
+    monkeypatch, downloads
+):
+    app = _run_app()
+    runtime = _assert_active(app)
+    _select(app, 1)
+    _save_note(app, "Hidden by the filter")
+    _widget(app, "Search matching keys").set_value("A").run()
+    assert len(_exception_table(app).value) == 1
+    _select(app)
+    _widget(app, "Analyst disposition").set_value(ReviewDisposition.NEEDS_FOLLOW_UP).run()
+    baseline = _prepare(app)
+    original = downloads["Download exception report"]["data"]
+    monkeypatch.setattr(review, "_MAX_SESSION_BYTES", len(baseline.session_json))
+
+    note = '=1+2\n"price", café 🧾'
+    _widget(app, "Analyst note").set_value(note)
+    prepared = _prepare(app)
+    assert not app.error and prepared.session_json is None
+    assert runtime.snapshot().reviews[0].note == note
+    assert prepared.annotation_revision == baseline.annotation_revision + 1
+    assert prepared.reviewed_csv == export_reviewed_exceptions_csv(
+        runtime.binding, runtime.snapshot()
+    )
+    assert [row[-2:] for row in _rows(prepared.reviewed_csv)[1:]] == [
+        ["Needs follow-up", "Note: " + note],
+        ["Unreviewed", "Note: Hidden by the filter"],
+    ]
+    assert downloads[REVIEWED_LABEL]["data"] is prepared.reviewed_csv
+    assert downloads[REVIEWED_LABEL]["on_click"] == "ignore"
+    assert downloads["Download exception report"]["data"] == original
+    assert not any(button.label == SESSION_LABEL for button in app.download_button)
+    assert not any("resume later" in caption.value for caption in app.caption)
+    assert any("cannot restore this session" in warning for warning in _size_warnings(app))
+
+    _widget(app, "Search matching keys").set_value("no-such-key").run()
+    assert _exception_table(app) is None
+    app.download_button(key=ui._REVIEW_DOWNLOAD_CSV_KEY).click().run()
+    assert app.session_state[ui._REVIEW_PREPARED_KEY] is prepared
+    assert _size_warnings(app) and not app.exception
+    assert not any(button.label == SESSION_LABEL for button in app.download_button)
+    _widget(app, "Search matching keys").set_value("A").run()
+    _select(app)
+    assert _widget(app, "Analyst note").value == note
+    _widget(app, "Analyst note").set_value("")
+    restored = _prepare(app)
+    assert not _size_warnings(app) and not app.error
+    _assert_downloads(app, prepared=True)
+    assert restored.session_json == baseline.session_json
+    assert restored.reviewed_csv == baseline.reviewed_csv
+
+
+@pytest.mark.parametrize("change", ["note", "disposition", "import", "configuration"])
+def test_oversized_review_download_and_warning_clear_together(monkeypatch, change):
+    app = _run_app()
+    runtime = _assert_active(app)
+    previous = export_review_session(runtime.snapshot())
+    monkeypatch.setattr(review, "_MAX_SESSION_BYTES", len(previous))
+    _select(app)
+    _save_note(app, "A committed note")
+    prepared = _prepare(app)
+    assert prepared.session_json is None and _size_warnings(app)
+    _save_note(app, "invalid\x00draft")
+    assert app.error and app.session_state[ui._REVIEW_PREPARED_KEY] is prepared
+    assert _size_warnings(app)
+    if change == "note":
+        _save_note(app, "New committed note")
+    elif change == "disposition":
+        _widget(app, "Analyst disposition").set_value(ReviewDisposition.REVIEW_COMPLETE).run()
+    elif change == "import":
+        _apply(app, previous)
+    else:
+        app.text_input(key="amount_tolerance").set_value("0.25").run()
+    assert not app.exception and not _size_warnings(app)
+    assert ui._REVIEW_PREPARED_KEY not in app.session_state
+    assert not any(b.label in (REVIEWED_LABEL, SESSION_LABEL) for b in app.download_button)
+
+
+def test_oversized_json_never_bypasses_csv_validation(monkeypatch):
+    app = _run_app()
+    runtime = _assert_active(app)
+    _prepare(app)
+    monkeypatch.setattr(review, "_MAX_SESSION_BYTES", 1)
+
+    def reject(*args, **kwargs):
+        raise ReviewSessionError("inconsistent CSV binding")
+
+    monkeypatch.setattr(tallydiff, "export_reviewed_exceptions_csv", reject)
+    _button(app, PREPARE_LABEL).click().run()
+    assert _assert_active(app) is runtime
+    assert any("inconsistent CSV binding" in e.value for e in app.error)
+    assert not _size_warnings(app) and ui._REVIEW_PREPARED_KEY not in app.session_state
+    _assert_downloads(app, prepared=False)
 
 
 def test_note_save_invalidates_old_artifacts_then_prepare_captures_exact_note(downloads):

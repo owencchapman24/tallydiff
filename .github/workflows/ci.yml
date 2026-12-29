@@ -42,6 +42,8 @@ jobs:
           canaries = (
               "%SystemDrive%/cache/release-canary.txt",
               "benchmark_output/release-canary.csv",
+              "sample_data/untracked-local-export.csv",
+              "tests/fixtures/upgrade/untracked-session.json",
               "benchmark_output/review_v07.json",
               "local-review.patch",
               "untracked-local-note.txt",
@@ -89,4 +91,7 @@ jobs:
           uv pip check --python "$smoke_python"
           cp scripts/review_smoke.py "$smoke_dir/review_smoke.py"
           cd "$smoke_dir"
+          "$smoke_dir/venv/bin/tallydiff" --help
+          "$smoke_python" -I -m tallydiff --help
           "$smoke_python" -I review_smoke.py --wheel "$wheel" --checkout-root "$GITHUB_WORKSPACE"
+          "$smoke_python" -I "$GITHUB_WORKSPACE/tests/test_release_compatibility.py" -v

@@ -1,0 +1,24 @@
+{
+  "format": "tallydiff-mapping-profile",
+  "version": 3,
+  "key_pairs": [
+    {
+      "file_a": "Invoice",
+      "file_b": "Ref"
+    }
+  ],
+  "amount_columns": {
+    "file_a": "Due",
+    "file_b": "Paid"
+  },
+  "amount_tolerance": "0.0100",
+  "reconciliation_mode": "grouped_by_key",
+  "key_normalization": [
+    {
+      "casefold": true,
+      "collapse_whitespace": false,
+      "remove_punctuation": false,
+      "strip_leading_zeros": false
+    }
+  ]
+}
