@@ -8,7 +8,7 @@ Optional normalization handles known differences in
 key representation while preserving every original source row as evidence.
 Optional secondary fields compare additional evidence after keys are matched.
 
-**v0.9 development** adds a guided workflow, offline HTML summaries, Excel
+**v0.9.0 release candidate** adds a guided workflow, offline HTML summaries, Excel
 workbooks, a built-in example and a local launcher. The last tagged version
 is **v0.8.0**. This branch keeps the same reconciliation rules.
 
@@ -670,7 +670,7 @@ blank or repeated key selections, invalid amount names, incomplete/repeated
 secondary selections, same-side amount/secondary overlap, and invalid or negative
 tolerance are rejected with a concise message. Key/secondary overlap is allowed.
 
-Package version **0.8.0** and profile schema version **5** are separate versions.
+Package version **0.9.0** and profile schema version **5** are separate versions.
 
 ## Supported inputs
 
