@@ -62,6 +62,11 @@ mapping-profile schema v5. Review-session JSON uses its independent schema v1.
 
 ## Quick start
 
+**Windows development preview** — Extract the entire ZIP and double-click
+**Start TallyDiff.cmd** in the folder containing `uv.lock`. Keep the window
+open while you work. See the [first-run guide](docs/launcher.md) for the
+setup prompt. The v0.9.0 release uses the terminal instructions below.
+
 From the project folder, use [uv](https://docs.astral.sh/uv/) to start
 TallyDiff with Python **3.12+** and the locked dependencies.
 
@@ -92,6 +97,12 @@ configuration because edits can clear the current result and its review.
 ## Sample workflow
 
 The files in `sample_data/` contain only synthetic records.
+
+For a quick first run in the development preview, choose **Try sample files**
+→ **Continue to mapping** → **Use sample columns** → **Continue to run** →
+**Run reconciliation**. Expect **+245** and **three exceptions**. The shortcut
+applies only to the built-in example. To inspect the columns and choose the
+mapping yourself, follow the full walkthrough below.
 
 1. On **Files**, turn on **Try sample files**. Alternatively, upload
    `sample_data/file_a.csv` as **File A** and `sample_data/file_b.csv` as **File B**.

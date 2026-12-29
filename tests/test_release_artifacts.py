@@ -131,6 +131,16 @@ def test_valid_artifacts_preserve_runtime_and_repository_files(release):
     assert check(release) == (len(wheel), len(source))
 
 
+def test_windows_start_is_only_in_the_source_distribution():
+    project = Path(__file__).resolve().parents[1]
+    config = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
+    targets = config["tool"]["hatch"]["build"]["targets"]
+    name = "Start TallyDiff.cmd"
+    assert name in PROJECT_FILES and (project / name).is_file()
+    assert targets["sdist"]["include"].count(f"/{name}") == 1
+    assert not any(path.endswith(".cmd") for path in targets["wheel"]["only-include"])
+
+
 def test_only_named_synthetic_inputs_and_saved_files_can_enter_the_source_archive():
     project = Path(__file__).resolve().parents[1]
     config = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))

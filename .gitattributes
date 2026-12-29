@@ -2,3 +2,4 @@
 tests/fixtures/upgrade/*.csv text eol=lf
 tests/fixtures/upgrade/*.json text eol=lf
 tests/fixtures/upgrade/*.xlsx binary
+"Start TallyDiff.cmd" text eol=crlf

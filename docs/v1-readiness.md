@@ -69,6 +69,69 @@ measurement excludes a browser. For both report formats, an explicit
 Streamlit rerun during export preserved the review and the other report,
 published no partial download and allowed a manual retry.
 
+### Chrome panel retention
+
+On Windows with Streamlit 1.65.0 and Chrome 159, interrupted transitions
+on expandable sections could leave earlier panels reachable through the
+page's transition tracker. TallyDiff disables the border and header
+transitions on these panels. Their controls stay mounted when collapsed.
+
+Recheck this after Streamlit upgrades because the workaround depends on
+the rendered markup. Start `uv run --locked tallydiff` and, with Chrome
+installed, run the following in a second terminal from the checkout.
+
+```sh
+uv run --locked --with playwright python -m scripts.browser_panels
+```
+
+Use the same `--port` for both commands if the default is busy. This
+optional check uses a fresh headless browser and the built-in sample.
+It opens the mapping profile with Enter, closes it with Space and removes
+the sample 20 times. It checks for detached panels after garbage collection.
+Measure whole-browser memory separately during sustained reconciliations,
+without forcing collection during the workload.
+
+### Chrome endurance and measurement overhead
+
+The Windows test replaced a 1,000-row CSV under the same filename 120 times
+in one Chrome 159 tab. Each cycle required a fresh mapping, checked both
+totals and the difference, downloaded the review JSON and verified every
+ordered exception key and the result fingerprint. The server stayed below
+144 MiB at the sampled checkpoints.
+
+The Playwright run showed rising renderer memory. A separate headless Chrome
+profile used an in-page test driver and external process sampling with no
+debugger attached. The two runs produced identical result fingerprints for
+all 120 cycles. The app renderer's median private bytes were 271.5 MiB in
+cycles 61–90 and 271.2 MiB in cycles 91–120 in the second run. The entire
+browser's median working set was 907 and 910 MiB over those intervals.
+
+In a third profile, enabling network logging only during cycles 41–80
+increased four renderer buffer size classes from 0.38 to 7.27 MiB combined.
+By cycle 90, after stopping logging, they were back at 0.38 MiB. Logging
+accounts for part of the growth. Use a separate run without a debugger to
+evaluate sustained memory use. These observations cover one synthetic
+workload and machine.
+
+Two faster runs without a debugger completed 240 cycles each with matching
+results. Over cycles 121–240 the app renderer's private memory still rose
+by an estimated 0.35 MiB per cycle. A diagnostic run that cleared the page's
+performance marks and measures after each cycle still grew by 0.21 MiB per
+cycle. Clearing those entries would discard useful diagnostics. A separate
+120-cycle trial deferring CSV downloads showed no consistent benefit either.
+Neither experiment changed the shipped app. The longer runs leave the
+upper bound on memory in a busy tab unresolved.
+
+### Stage 4 first run
+
+The [Windows launcher](launcher.md) uses the source lockfile and asks before
+installing uv. A standalone executable would need a bundled Python runtime,
+Streamlit's web assets, an update path and a review of redistribution terms.
+This preview keeps the existing package and requires first-run setup.
+The built-in example offers a single explicit mapping choice. Uploaded
+records still require manual choices or a deliberately applied suggestion
+or profile.
+
 ### Input and export limits
 
 - **Workbooks.** One 1,000 × 128 dense sheet occupied 623,517 bytes on disk

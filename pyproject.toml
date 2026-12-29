@@ -122,6 +122,7 @@ include = [
     "/docs/v1-readiness.md",
     "/.github/workflows/ci.yml",
     "/.streamlit/config.toml",
+    "/Start TallyDiff.cmd",
     "/.gitignore",
     "/pyproject.toml",
     "/uv.lock",

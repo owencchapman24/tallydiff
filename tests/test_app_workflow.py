@@ -12,7 +12,7 @@ from test_app import (
     _uploaded_app,
     _worksheet,
 )
-from test_app_review import _select, _widget
+from test_app_review import _save_note, _select, _widget
 from test_app_review_persistence import _apply, _prepare
 from test_xlsx import rewrite_xml
 
@@ -179,6 +179,92 @@ def test_sample_round_trip_never_adopts_or_runs_without_user_action():
     assert "_review_exception_csv" not in app.session_state
     assert app.file_uploader(key="upload_A").value is None
     assert app.file_uploader(key="upload_B").value is None
+
+
+def _open_sample_mapping():
+    app = AppTest.from_file(str(ROOT / "src/tallydiff/app.py"), default_timeout=20).run()
+    app.toggle(key="use_sample").set_value(True).run()
+    app.button(key="to_mapping").click().run()
+    assert not app.exception
+    return app
+
+
+def test_sample_columns_are_explicit_editable_and_preserve_the_review_on_return():
+    app = _open_sample_mapping()
+    assert app.button(key="use_sample_columns").label == "Use sample columns"
+    assert all(widget.value is None for widget in app.selectbox)
+    pairs = (
+        ("Vendor ID", "Supplier"),
+        ("Invoice Number", "Invoice Ref"),
+        ("Invoice Amount", "Gross Amount"),
+    )
+    for a, b in pairs:
+        assert any(f"{a} ↔ {b}" in msg.value for msg in app.info)
+
+    app.button(key="use_sample_columns").click().run()
+    assert not app.exception and app.session_state.workflow == "Mapping"
+    assert not any(button.key == "use_sample_columns" for button in app.button)
+    selected = tuple(
+        tuple(app.selectbox(key=key.format(side)).value for side in ("a", "b"))
+        for key in ("map_key_{}_0", "map_key_{}_1", "map_amount_{}")
+    )
+    assert selected == pairs
+    app.selectbox(key="map_key_b_1").set_value("Supplier").run()
+    assert app.button(key="to_run").disabled
+    app.selectbox(key="map_key_b_1").set_value("Invoice Ref").run()
+    app.button(key="to_run").click().run()
+    assert app.session_state.workflow == "Run" and "completed" not in app.session_state
+    app.button(key="run").click().run()
+    result = app.session_state.completed[1]
+    assert result.control_difference == 245 and len(result.exceptions) == 3
+    _select(app)
+    _save_note(app, "Ask about the invoice.")
+    prepared = _prepare(app)
+    app.session_state.workflow = "Mapping"
+    app.run()
+    assert not app.exception and app.session_state.completed[1] is result
+    assert not any(button.key == "use_sample_columns" for button in app.button)
+    assert app.session_state[ui._REVIEW_PREPARED_KEY] is prepared
+    assert _widget(app, "Analyst note").value == "Ask about the invoice."
+
+
+@pytest.mark.parametrize("field", ["map_amount_b", "map_key_b_0"])
+def test_sample_columns_cannot_overwrite_an_edit_submitted_with_the_click(field):
+    app = _open_sample_mapping()
+    app.selectbox(key=field).set_value("Invoice Ref")
+    app.button(key="use_sample_columns").click().run()
+    assert not app.exception and app.button(key="to_run").disabled
+    assert app.selectbox(key=field).value == "Invoice Ref"
+    assert app.selectbox(key="map_key_a_0").value is None
+    assert not any(button.key == "use_sample_columns" for button in app.button)
+
+
+@pytest.mark.parametrize(
+    "source,field",
+    [("key", "map_key_a_0"), ("amount", "map_amount_a"), ("profile", "map_amount_b")],
+)
+def test_sample_shortcut_disappears_immediately_on_adoption(source, field):
+    app = _open_sample_mapping()
+    if source == "profile":
+        profile = tallydiff.export_mapping_profile(ui._SAMPLE_MAPPING)
+        app.file_uploader(key="profile_upload").set_value(
+            ("sample.json", profile, "application/json")
+        ).run()
+        apply = "apply_profile"
+    else:
+        app.selectbox(key=f"discovery_{source}_candidate").select_index(0).run()
+        apply = f"discovery_apply_{source}"
+    assert app.button(key="use_sample_columns")
+    app.button(key=apply).click().run()
+    assert not app.exception and app.selectbox(key=field).value is not None
+    assert not any(button.key == "use_sample_columns" for button in app.button)
+
+
+def test_identical_uploaded_files_do_not_offer_the_sample_shortcut():
+    app = _uploaded_app(ui._SAMPLE_CSV[Source.A], ui._SAMPLE_CSV[Source.B])
+    app.button(key="to_mapping").click().run()
+    assert not app.exception and app.button(key="to_run").disabled
+    assert not any(button.key == "use_sample_columns" for button in app.button)
 
 
 def test_tabs_preserve_explicit_worksheet_and_settings_until_a_real_edit(xlsx_bytes):

@@ -48,6 +48,7 @@ PROJECT_FILES = frozenset(
         ".gitignore",
         ".github/workflows/ci.yml",
         ".streamlit/config.toml",
+        "Start TallyDiff.cmd",
         "docs/tallydiff-demo.png",
         "docs/demo.md",
         "docs/launcher.md",

@@ -736,6 +736,7 @@ class _Input:
     discovery: DiscoverySnapshot
     worksheet: str | None = None
     text: str | None = None
+    is_sample: bool = False
 
     @property
     def label(self) -> str:
@@ -824,6 +825,11 @@ _SAMPLE_CSV = {
     ),
     Source.B: b"Supplier,Invoice Ref,Gross Amount\nV001,1042,1205\nV002,1043,800\nV004,1045,300\n",
 }
+_SAMPLE_MAPPING = ColumnMapping(
+    (("Vendor ID", "Supplier"), ("Invoice Number", "Invoice Ref")),
+    "Invoice Amount",
+    "Gross Amount",
+)
 
 
 def _switch_sample() -> None:
@@ -846,7 +852,7 @@ def _choose_file(source: Source, *, sample: bool = False) -> _Input | None:
         name = f"file_{source.value.lower()}.csv"
         st.caption(f"{name} · 3 synthetic invoices")
         st.code(cached.text, language=None)
-        return _Input(name, data, columns, "csv", cached.snapshot, text=cached.text)
+        return _Input(name, data, columns, "csv", cached.snapshot, text=cached.text, is_sample=True)
     upload = st.file_uploader(
         f"File {source.value} CSV or XLSX",
         type=["csv", "xlsx"],
@@ -2390,6 +2396,9 @@ def _show_files() -> tuple[_Input | None, _Input | None]:
             on_change=_switch_sample,
             help="Explore six synthetic records. Switching back clears the sample and its review.",
         )
+        st.caption(
+            "Try three invoices per file and find out why File A totals 245 more than File B."
+        )
     left, right = st.columns(2)
     with left.container(border=True):
         file_a = _choose_file(Source.A, sample=sample)
@@ -2407,14 +2416,44 @@ def _show_files() -> tuple[_Input | None, _Input | None]:
     return file_a, file_b
 
 
+def _show_sample_columns() -> None:
+    supplier, invoice = _SAMPLE_MAPPING.key_pairs
+    st.info(
+        "Different suppliers can use the same invoice number. Match on both fields, "
+        "then compare the amounts. You can edit the choices below.\n\n"
+        f"**Supplier** · {supplier[0]} ↔ {supplier[1]}  \n"
+        f"**Invoice** · {invoice[0]} ↔ {invoice[1]}  \n"
+        f"**Amount** · {_SAMPLE_MAPPING.amount_a} ↔ {_SAMPLE_MAPPING.amount_b}"
+    )
+    # Check current selections on the click rerun, before rendering any mapping
+    # widgets. A pending edit must win even if the previous page had the button.
+    state = st.session_state
+    if (
+        "completed" in state
+        or state.key_count != 1
+        or state.comparison_count
+        or any(state.get(f"norm_{name}_0") for name in NORMALIZATION_LABELS)
+        or any(
+            state.get(key) is not None
+            for key in ("map_key_a_0", "map_key_b_0", "map_amount_a", "map_amount_b")
+        )
+    ):
+        return
+    if st.button("Use sample columns", key="use_sample_columns"):
+        state.key_count = len(_SAMPLE_MAPPING.key_pairs)
+        for index, (a, b) in enumerate(_SAMPLE_MAPPING.key_pairs):
+            state[f"map_key_a_{index}"] = a
+            state[f"map_key_b_{index}"] = b
+        state.map_amount_a = _SAMPLE_MAPPING.amount_a
+        state.map_amount_b = _SAMPLE_MAPPING.amount_b
+        st.rerun()
+
+
 def _show_mapping(file_a: _Input, file_b: _Input) -> ColumnMapping:
     columns_a, columns_b = file_a.columns, file_b.columns
     st.header("2. Map columns")
-    if st.session_state.get("use_sample"):
-        st.info(
-            "For the example, pair Vendor ID with Supplier and Invoice Number with Invoice Ref. "
-            "Use Invoice Amount and Gross Amount for the amounts."
-        )
+    # Keep the shortcut first, but check eligibility after applying any suggestion or profile.
+    sample_columns = st.container() if file_a.is_sample and file_b.is_sample else None
     bundle = _cached_suggestions(file_a, file_b)
     label = "Explore mapping suggestions and column profiles"
     if bundle is None:
@@ -2427,6 +2466,9 @@ def _show_mapping(file_a: _Input, file_b: _Input) -> ColumnMapping:
         _show_discovery(file_a, file_b, bundle)
     with st.expander("Reuse a mapping profile", icon=":material/folder_open:"):
         _profile_controls(columns_a, columns_b)
+    if sample_columns is not None:
+        with sample_columns:
+            _show_sample_columns()
     mapping = _map_columns(columns_a, columns_b)
     problem = mapping.problem(columns_a, columns_b)
     if problem:
@@ -2445,6 +2487,12 @@ def _show_mapping(file_a: _Input, file_b: _Input) -> ColumnMapping:
 
 def main() -> None:
     st.set_page_config(page_title="TallyDiff", page_icon=":material/balance:", layout="wide")
+    # Interrupted border and header transitions can keep removed panels in
+    # Streamlit's transition tracker. Preserve native toggling and widget styles.
+    st.html(
+        "<style>.stExpander > details, .stExpander > details > summary "
+        "{ transition: none !important; }</style>"
+    )
     with st.container(horizontal=True, vertical_alignment="center"):
         st.title(":material/balance: TallyDiff", anchor=False)
         st.badge("Local session", icon=":material/lock:", color="green")
