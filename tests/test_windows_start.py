@@ -9,6 +9,9 @@ from pathlib import Path
 
 import pytest
 
+from scripts import windows_preview_smoke
+from scripts.windows_preview_smoke import _clean_environment
+
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows Explorer launcher")
 START = Path(__file__).resolve().parents[1] / "Start TallyDiff.cmd"
 
@@ -46,7 +49,27 @@ def _start(folder: Path, answer="N"):
         text=True,
         errors="replace",
         timeout=20,
+        creationflags=subprocess.CREATE_NO_WINDOW,
     )
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("GITHUB_ACTIONS", "false"),
+        ("RUNNER_ENVIRONMENT", "self-hosted"),
+        ("GITHUB_EVENT_NAME", "pull_request"),
+        ("GITHUB_REF", "refs/heads/main"),
+    ],
+)
+def test_clean_install_is_limited_to_disposable_development_runs(tmp_path, monkeypatch, key, value):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", "github-hosted")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/v1.0-dev")
+    monkeypatch.setenv(key, value)
+    with pytest.raises(RuntimeError, match="disposable"):
+        _clean_environment(tmp_path)
 
 
 def test_partial_extraction(source_folder):
@@ -56,10 +79,50 @@ def test_partial_extraction(source_folder):
     assert "Extract the entire TallyDiff ZIP" in reply.stdout
 
 
+def test_smoke_recognizes_a_successful_install_that_needs_a_new_window(source_folder, monkeypatch):
+    monkeypatch.setattr(windows_preview_smoke, "START", START.name)
+    shim = source_folder / "local/Microsoft/WindowsApps/winget.exe"
+    shim.parent.mkdir(parents=True)
+    _fake_command(shim)
+    (source_folder / "install").write_text("print('WinGet stand-in')\n")
+    env = os.environ | {
+        "USERPROFILE": str(source_folder / "user"),
+        "LOCALAPPDATA": str(source_folder / "local"),
+        "PATH": str(source_folder / "empty"),
+    }
+    assert windows_preview_smoke._launch(source_folder, env, phase="WinGet installation")
+    assert "WinGet stand-in" in (source_folder / "start.log").read_text()
+
+
 def test_no_package_manager(source_folder):
     reply = _start(source_folder)
     assert reply.returncode != 0
     assert "docs.astral.sh/uv/" in reply.stdout
+
+
+def test_overlapping_source_and_preview_require_a_fresh_folder(source_folder):
+    (source_folder / "app").mkdir()
+    (source_folder / "app/pyproject.toml").touch()
+    reply = _start(source_folder)
+    assert reply.returncode != 0
+    assert "new, empty folder" in reply.stdout
+    assert "Starting TallyDiff" not in reply.stdout
+
+
+def test_preview_starts_from_the_app_subfolder(source_folder):
+    app = source_folder / "app"
+    (app / "src/tallydiff").mkdir(parents=True)
+    for name in ("uv.lock", "pyproject.toml", "src/tallydiff/__main__.py"):
+        (app / name).touch()
+    (source_folder / "pyproject.toml").unlink()
+    _fake_command(source_folder / "tools/Scripts/uv.exe")
+    (app / "run").write_text("import sys\nprint('PREVIEW', *sys.argv[1:])\n")
+    reply = _start(source_folder)
+    assert reply.returncode == 0, reply
+    assert "PREVIEW --locked --no-dev python -I -m tallydiff --open-browser" in reply.stdout
+    (app / "uv.lock").unlink()
+    reply = _start(source_folder)
+    assert reply.returncode != 0 and "Extract the entire TallyDiff ZIP" in reply.stdout
 
 
 @pytest.mark.parametrize("exit_code", [0, 1, -1])
@@ -85,8 +148,10 @@ def test_install_requires_explicit_consent_and_success(source_folder, answer, ex
         f"import sys\nprint('INSTALL', *sys.argv[1:])\nsys.exit({exit_code})\n"
     )
     reply = _start(source_folder, answer)
+    assert "Install uv with Windows Package Manager now?" in reply.stdout + reply.stderr
     installed = answer == "Y" and exit_code == 0
-    assert ("INSTALL --id=astral-sh.uv -e --source winget" in reply.stdout) == (answer == "Y")
+    command = "INSTALL --id=astral-sh.uv -e --source winget --scope user"
+    assert (command in reply.stdout) == (answer == "Y")
     assert ("Please reopen" in reply.stdout) == installed
     assert ("docs.astral.sh/uv/" in reply.stdout) == (not installed)
     assert (reply.returncode == 0) == installed

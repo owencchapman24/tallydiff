@@ -2,11 +2,14 @@
 
 ## Windows development preview
 
-1. Get the [v1.0 development ZIP](https://github.com/owencchapman24/tallydiff/archive/refs/heads/v1.0-dev.zip).
-   This preview tracks the development branch. In File Explorer, right-click
-   the ZIP and select **Extract All**. Choose a folder where you can save files.
-2. Open the extracted folder containing `uv.lock` and double-click
-   **Start TallyDiff.cmd**. Windows may hide the `.cmd` extension.
+1. Use **TallyDiff-Windows-preview.zip** if you have it, or get the
+   [development branch source ZIP](https://github.com/owencchapman24/tallydiff/archive/refs/heads/v1.0-dev.zip).
+   In File Explorer, right-click the ZIP and select **Extract All**.
+   Choose a new, empty folder where you can save files.
+2. Open the extracted folder and double-click **Start TallyDiff.cmd**.
+   Windows may hide the `.cmd` extension. Keep the other files and folders
+   beside the launcher. The Windows preview includes **Read me first.txt**
+   and keeps the application files under **app**.
 3. If TallyDiff needs **uv**, the tool that sets up Python and the required
    packages, you can press **Y** to install it through Windows Package Manager.
    Press **N** to stop. If Windows Package Manager is unavailable, follow

@@ -1,0 +1,43 @@
+TallyDiff for Windows
+
+Get started
+1. Right-click the ZIP and choose Extract All. Choose a new, empty folder.
+   Open the TallyDiff folder.
+   Keep the app folder in place. The sample_data folder has six practice
+   files. The first example below is built in.
+2. Go online for the first start. Double-click Start TallyDiff.cmd
+   (Windows may hide .cmd). You do not need to install Python yourself.
+3. TallyDiff uses a tool called uv to set up Python. If prompted, press Y
+   to install uv with Windows Package Manager (WinGet) or N to stop.
+   Reopen Start TallyDiff if asked.
+4. Keep the launch window open. If your browser does not open, copy the
+   local address from that window into your browser.
+
+Try the built-in example
+1. Turn on "Try sample files". Wait for "Continue to mapping" and click it.
+2. Choose "Use sample columns". Check the three pairs, then choose
+   "Continue to run" and "Run reconciliation".
+3. File A totals 2,550 and File B totals 2,305. The difference is +245.
+   Choose "Inspect exceptions" and select V001 / 1042. This invoice adds 45
+   (1,250 minus 1,205). An invoice only in A adds 500. One only in B
+   subtracts 300.
+
+Save a review
+Type an analyst note. "Save note" keeps it in the open tab. Before changing
+files or settings, or closing the tab, save a copy you can reopen.
+
+1. Choose "Prepare review downloads" beside the note. This also saves it.
+2. Under "Review session", choose "Download review session". Keep the JSON
+   file. The reviewed CSV shows the notes but cannot restore the review.
+
+Resume a review
+Repeat the example or run again with both original files unchanged.
+Use the same worksheets, columns and settings. In Results, choose
+"Save or resume a review", then "Resume a saved review". Upload the JSON
+and choose "Apply review session". This replaces the notes and dispositions.
+
+Export and finish
+In Results, choose "Export reports". Turn on "Include saved notes and
+dispositions" if needed. For Excel, choose "Prepare XLSX", then
+"Download XLSX". For printing, choose "Prepare HTML", then "Download HTML".
+Press Ctrl+C in the launch window to stop TallyDiff.

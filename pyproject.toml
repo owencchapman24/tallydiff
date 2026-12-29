@@ -117,6 +117,7 @@ include = [
     "/docs/tallydiff-demo.png",
     "/docs/demo.md",
     "/docs/launcher.md",
+    "/docs/windows-quick-start.txt",
     "/docs/reconciliation.md",
     "/docs/compatibility.md",
     "/docs/v1-readiness.md",

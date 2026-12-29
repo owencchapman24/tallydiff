@@ -8,7 +8,7 @@ permissions:
 jobs:
   windows-launcher:
     name: Windows launcher
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 10
     steps:
       - name: Check out repository
@@ -23,6 +23,15 @@ jobs:
           enable-cache: false
       - name: Test the Windows script and both Python entry points
         run: uv run --locked pytest tests/test_windows_start.py tests/test_launcher.py
+      - name: Build the distribution archives
+        run: uv build
+      - name: Build and inspect the Windows preview
+        run: uv run --locked python -m scripts.build_windows_preview
+      - name: Check the extracted launcher, offline restart and sample
+        run: uv run --locked python -m scripts.windows_preview_smoke --dist-dir dist
+      - name: Install through WinGet and check the default browser on the disposable runner
+        if: github.event_name == 'push' && github.ref == 'refs/heads/v1.0-dev'
+        run: uv run --locked python -m scripts.windows_preview_smoke --clean-install
 
   checks:
     name: Python ${{ matrix.python-version }}

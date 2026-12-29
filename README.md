@@ -63,9 +63,9 @@ mapping-profile schema v5. Review-session JSON uses its independent schema v1.
 ## Quick start
 
 **Windows development preview** — Extract the entire ZIP and double-click
-**Start TallyDiff.cmd** in the folder containing `uv.lock`. Keep the window
-open while you work. See the [first-run guide](docs/launcher.md) for the
-setup prompt. The v0.9.0 release uses the terminal instructions below.
+**Start TallyDiff.cmd**. Keep the window open while you work. See the
+[first-run guide](docs/launcher.md) for the setup prompt and sample review.
+The v0.9.0 release uses the terminal instructions below.
 
 From the project folder, use [uv](https://docs.astral.sh/uv/) to start
 TallyDiff with Python **3.12+** and the locked dependencies.
@@ -1087,8 +1087,29 @@ artifact guard checks both archives without extraction: exact intended file sets
 metadata versions, and source bytes must match the current checkout. The documented
 launcher works from both the checkout and the installed wheel.
 
-[CI](.github/workflows/ci.yml) runs these gates on every push and pull request
-using Python **3.12** (the minimum) and **3.14**. It starts from a clean checkout,
+After `uv build`, run `uv run --locked python -m scripts.build_windows_preview`
+to create `dist/TallyDiff-Windows-preview.zip` and its SHA-256 checksum.
+Use `--check` to verify both files against the same build and checkout.
+The ZIP includes the launcher, a plain-text guide, the six synthetic CSVs
+and the application source with its lockfile. The first launch needs
+internet access to fetch dependencies.
+
+On Windows, `uv run --locked python -m scripts.windows_preview_smoke` checks
+the actual ZIP. The test uses the current Python installation, uv on PATH,
+an empty package cache and a temporary folder outside the checkout. It
+captures the browser request, checks server health twice (including an
+offline restart) and runs the built-in reconciliation. It leaves WinGet
+and the system browser alone.
+
+On pushes to `v1.0-dev`, the disposable Windows runner also runs
+`--clean-install`. This check hides the build tools, answers the launcher's
+WinGet prompt, downloads a separate Python runtime and looks for a connection
+from the system browser. Check the job log for the browser result. This mode
+is restricted to GitHub-hosted Windows runners.
+
+[CI](.github/workflows/ci.yml) checks the Windows launcher and preview on
+Python **3.12**. The Linux jobs run the full suite on Python **3.12** (the
+minimum) and **3.14** on every push and pull request. Each starts from a clean checkout,
 installs locked dependencies without restoring an environment cache, and normally
 builds both package formats with isolation. Deliberately seeded local-artifact
 canaries exercise packaging exclusions before the artifact guard inspects both

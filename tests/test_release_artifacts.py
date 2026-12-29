@@ -12,6 +12,7 @@ from zipfile import ZipFile
 
 import pytest
 
+from scripts.build_windows_preview import ARCHIVE, CHECKSUM, build_preview, verify_preview
 from scripts.check_release_artifacts import (
     PACKAGE_MODULES,
     PROJECT_FILES,
@@ -129,6 +130,69 @@ def check(release):
 def test_valid_artifacts_preserve_runtime_and_repository_files(release):
     _, _, wheel, source = release
     assert check(release) == (len(wheel), len(source))
+
+
+def test_preview_contains_only_the_user_files_and_locked_runtime(release):
+    project, dist, _, source = release
+    (project / "sample_data/private.csv").write_bytes(b"local export")
+    (project / "review.json").write_bytes(b"local annotations")
+    for name in ("Start TallyDiff.cmd", "docs/windows-quick-start.txt"):
+        data = b"first\r\nsecond\n"
+        source[f"{PACKAGE}/{name}"] = data
+        (project / name).write_bytes(data)
+    write_archives(release)
+    build_preview(dist, project_root=project)
+    data = verify_preview(dist, project_root=project)
+    assert (dist / CHECKSUM).read_bytes() == (
+        f"{hashlib.sha256(data).hexdigest()}  TallyDiff-Windows-preview.zip\n".encode("ascii")
+    )
+    with ZipFile(io.BytesIO(data)) as archive:
+        expected = {
+            "Start TallyDiff.cmd",
+            "Read me first.txt",
+            "app/pyproject.toml",
+            "app/uv.lock",
+            "app/README.md",
+            "app/.streamlit/config.toml",
+            *(f"app/src/{name}" for name in EXPECTED_RUNTIME_MODULES),
+            *(
+                f"sample_data/{name}.csv"
+                for name in ("file_a", "file_b", "ledger", "statement", "invoices", "payments")
+            ),
+        }
+        assert archive.namelist() == sorted(f"TallyDiff/{name}" for name in expected)
+        for name in expected:
+            content = archive.read(f"TallyDiff/{name}")
+            if name in ("Start TallyDiff.cmd", "Read me first.txt"):
+                assert content == b"first\r\nsecond\r\n"
+            else:
+                assert content == source[f"{PACKAGE}/{name.removeprefix('app/')}"]
+    build_preview(dist, project_root=project)
+    assert (dist / ARCHIVE).read_bytes() == data
+
+
+def test_preview_rejects_modified_files_even_with_a_replaced_checksum(release):
+    project, dist, _, _ = release
+    write_archives(release)
+    build_preview(dist, project_root=project)
+    (dist / CHECKSUM).write_bytes(b"stale checksum")
+    with pytest.raises(ArtifactContentError, match="checksum"):
+        verify_preview(dist, project_root=project)
+    with ZipFile(dist / ARCHIVE, "a") as archive:
+        archive.writestr("TallyDiff/extra.csv", b"unexpected data")
+    digest = hashlib.sha256((dist / ARCHIVE).read_bytes()).hexdigest()
+    (dist / CHECKSUM).write_bytes(f"{digest}  {ARCHIVE}\n".encode("ascii"))
+    with pytest.raises(ArtifactContentError, match="differs from the checked"):
+        verify_preview(dist, project_root=project)
+
+
+def test_stale_launcher_cannot_enter_the_preview(release):
+    project, dist, _, _ = release
+    write_archives(release)
+    (project / "Start TallyDiff.cmd").write_bytes(b"changed")
+    with pytest.raises(ArtifactContentError, match="Start TallyDiff"):
+        build_preview(dist, project_root=project)
+    assert not (dist / ARCHIVE).exists() and not (dist / CHECKSUM).exists()
 
 
 def test_windows_start_is_only_in_the_source_distribution():

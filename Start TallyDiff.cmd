@@ -1,6 +1,11 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 cd /d "%~dp0" || goto incomplete
+if exist "pyproject.toml" if exist "app\pyproject.toml" goto mixed
+if not exist "pyproject.toml" (
+    if not exist "app\pyproject.toml" goto incomplete
+    cd "app" || goto incomplete
+)
 if not exist "pyproject.toml" goto incomplete
 if not exist "uv.lock" goto incomplete
 if not exist "src\tallydiff\__main__.py" goto incomplete
@@ -24,7 +29,7 @@ if not exist "%TD_WINGET%" goto missing
 "%SystemRoot%\System32\choice.exe" /C YN /M "Install uv with Windows Package Manager now?"
 if errorlevel 2 goto missing
 if not errorlevel 1 goto missing
-"%TD_WINGET%" install --id=astral-sh.uv -e --source winget || goto missing
+"%TD_WINGET%" install --id=astral-sh.uv -e --source winget --scope user || goto missing
 if exist "%TD_UV%" goto launch
 echo Please reopen Start TallyDiff so Windows can find the newly installed uv.
 pause
@@ -44,9 +49,14 @@ echo https://docs.astral.sh/uv/getting-started/installation/
 echo Then reopen Start TallyDiff.
 goto failed
 
+:mixed
+echo This folder contains two copies of TallyDiff.
+echo Extract the ZIP into a new, empty folder and start it there.
+goto failed
+
 :incomplete
 echo Extract the entire TallyDiff ZIP before starting the app.
-echo Open Start TallyDiff in the folder that contains uv.lock.
+echo Keep Start TallyDiff together with its extracted folders.
 
 :failed
 pause

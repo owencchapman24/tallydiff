@@ -52,6 +52,7 @@ PROJECT_FILES = frozenset(
         "docs/tallydiff-demo.png",
         "docs/demo.md",
         "docs/launcher.md",
+        "docs/windows-quick-start.txt",
         "docs/reconciliation.md",
         "docs/compatibility.md",
         "docs/v1-readiness.md",
@@ -180,8 +181,10 @@ def _check_files(files: dict[str, bytes], expected: set[str], label: str) -> Non
         )
 
 
-def check_release_artifacts(dist_dir: Path, *, project_root: Path = ROOT) -> tuple[int, int]:
-    """Check exact file sets, package versions, and source bytes for both artifacts."""
+def verified_release_files(
+    dist_dir: Path, *, project_root: Path = ROOT
+) -> tuple[int, dict[str, bytes]]:
+    """Validate both artifacts and return the wheel count and checked source bytes."""
     project = tomllib.loads((project_root / "pyproject.toml").read_text(encoding="utf-8"))
     version = project["project"]["version"]
     dependencies = project["project"].get("dependencies", [])
@@ -240,7 +243,13 @@ def check_release_artifacts(dist_dir: Path, *, project_root: Path = ROOT) -> tup
     for name in expected_source:
         if source_files[name] != (project_root / name).read_bytes():
             raise ArtifactContentError(f"Source distribution differs from current project: {name}")
-    return len(wheel_files), len(source_files)
+    return len(wheel_files), source_files
+
+
+def check_release_artifacts(dist_dir: Path, *, project_root: Path = ROOT) -> tuple[int, int]:
+    """Check exact file sets, package versions, and source bytes for both artifacts."""
+    wheel_count, source = verified_release_files(dist_dir, project_root=project_root)
+    return wheel_count, len(source)
 
 
 def main() -> None:
