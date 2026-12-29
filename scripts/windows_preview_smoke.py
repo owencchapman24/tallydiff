@@ -25,8 +25,10 @@ from pathlib import Path
 from streamlit.testing.v1 import AppTest
 import tallydiff
 
-script = Path(tallydiff.__file__).resolve().with_name("app.py")
-if not script.is_relative_to(Path.cwd()):
+# Windows TEMP can use an 8.3 alias even when imports use the long path.
+project = Path.cwd().resolve(strict=True)
+script = Path(tallydiff.__file__).resolve(strict=True).with_name("app.py")
+if script != project / "src/tallydiff/app.py":
     raise RuntimeError(f"Imported TallyDiff outside the preview: {script}")
 app = AppTest.from_file(str(script), default_timeout=30).run()
 app.toggle(key="use_sample").set_value(True).run()
@@ -265,7 +267,7 @@ def main() -> None:
         if args.clean_install:
             sample += """
 import sys
-if not Path(sys.base_prefix).is_relative_to(Path.cwd().parents[1] / 'runtimes'):
+if not Path(sys.base_prefix).resolve(strict=True).is_relative_to(project.parents[1] / 'runtimes'):
     raise RuntimeError("Expected a freshly downloaded Python")
 print("Fresh managed Python", sys.version)
 """
