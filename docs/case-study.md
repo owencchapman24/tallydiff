@@ -5,8 +5,21 @@ receipts to reconcile. Both files total **415.50**. The net difference is
 **0.00**. The analyst keeps the review of **INV-4101** open until Treasury
 confirms the customer's payment instructions.
 
-This case uses synthetic records. To reproduce it, [start TallyDiff](launcher.md)
-and follow the [split-payment walkthrough](demo.md#2-did-two-receipts-pay-one-invoice).
+## Inspect the evidence without installing TallyDiff
+
+[Download the split-payment example](split-payment-example.zip) and extract
+the ZIP. All records are synthetic. Open `report.html` in your browser for
+the findings, or use `report.xlsx` to follow the investigation.
+
+| In the workbook | What to check |
+| --- | --- |
+| **Summary** | Both totals are 415.50. One item requires review. |
+| **Findings** | For INV-4101, the delta is 0.00 and **Review required** is true. |
+| **Source evidence** | File B records 2 and 4 identify the two receipts. |
+| **Analyst review** | The open note asks Treasury to confirm both receipts. |
+
+To investigate from scratch, [start TallyDiff](launcher.md) and follow
+the [split-payment walkthrough](demo.md#2-did-two-receipts-pay-one-invoice).
 
 ## Why one invoice needs a closer look
 
@@ -52,3 +65,17 @@ review session JSON. In a fresh tab, the next analyst repeats the bounded
 run with the same files and settings, then applies the JSON under **Resume
 a saved review**. The note and disposition return. The net difference stays
 at **0.00**, with one item awaiting Treasury's reply.
+
+## Try the handoff
+
+1. In a fresh tab, upload **invoices.csv** as File A and **payments.csv**
+   as File B. Use both files from the example ZIP unchanged. Even resaving
+   a CSV with different line endings can prevent a review from reopening.
+2. On **Mapping**, expand **Reuse a mapping profile**, upload `mapping.json`
+   and choose **Apply profile**. Continue to **Run** and verify the
+   **Bounded one-to-many** mode and zero tolerance. Run the reconciliation.
+3. On **Results**, choose **Save or resume a review**. Under **Resume a saved
+   review**, upload `review.json` and choose **Apply review session**.
+4. Select **INV-4101** under **Inspect exceptions**. Compare the restored
+   disposition and note with `reviewed.csv`. The CSV lets someone read the
+   annotations. The JSON restores them in TallyDiff.

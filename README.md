@@ -11,6 +11,10 @@ without sharing any financial data.
 [Quick start](#quick-start) · [See the figures](#sample-workflow) ·
 [Split-payment case study](docs/case-study.md) · [User guide](docs/reference.md)
 
+**Want to see the output first?** [Download a sample review](docs/split-payment-example.zip).
+Extract the ZIP and open `report.html` in your browser or `report.xlsx` in
+Excel. The example includes the original synthetic records and one open question.
+
 ![Invoice walkthrough from column mapping to a +245 difference, source records, a saved review and annotated reports](docs/tallydiff-walkthrough.gif)
 
 [View a still screenshot](docs/tallydiff-demo.png) or

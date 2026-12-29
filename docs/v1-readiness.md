@@ -163,6 +163,23 @@ downloads as identical JSON. Repeat with the [split payment](demo.md#2-did-two-r
 Check the signed difference, receipt references and saved note in the
 reviewed CSV and annotated reports.
 
+### Stage 5 demonstration
+
+[CI run 104](https://github.com/owencchapman24/tallydiff/actions/runs/52635770206)
+passed on `524bcf3`. The Windows preview from that commit reproduced the
+built-in example and restored identical review JSON in Chrome and Edge.
+
+The [split-payment download](split-payment-example.zip) was checked
+separately against that preview. Chrome loaded the bundled mapping and
+restored the Treasury follow-up. The four exports for the mapping, review,
+reviewed CSV and HTML matched byte for byte. All five Excel sheets matched.
+Chrome and Edge also opened the HTML report with networking and JavaScript
+disabled.
+
+The reports currently carry the development package's version, `0.9.0`.
+[Regenerate the example](development.md#refresh-the-split-payment-example)
+when the candidate version changes and repeat the handoff before release.
+
 ### Input and export limits
 
 - **Workbooks.** One 1,000 × 128 dense sheet occupied 623,517 bytes on disk
@@ -209,10 +226,10 @@ reviewed CSV and annotated reports.
    [invoice walkthrough](tallydiff-walkthrough.gif) and the
    [balanced split-payment case](case-study.md). Confirm the screen labels,
    source evidence, restored notes and annotated exports still match.
-5. **Resolve distribution choices.** The repository currently omits a license
-   deliberately. Retain that choice unless the owner authorizes a change.
-   Make the release contents and support scope explicit. A native installer
-   is optional.
+5. **Confirm distribution scope.** The owner deferred the licensing decision.
+   Leave the repository and package metadata without a license until the
+   owner chooses one. Check the release contents and support scope against
+   the [installation guide](launcher.md). A native installer is optional.
 
 ## Release verification
 

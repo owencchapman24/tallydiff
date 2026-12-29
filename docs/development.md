@@ -106,6 +106,21 @@ list in `pyproject.toml` and the checker's corresponding file list together.
 For runtime modules, also update the wheel list and the
 [release tests](../tests/test_release_artifacts.py).
 
+### Refresh the split-payment example
+
+The [case study](case-study.md) links to a small [review ZIP](split-payment-example.zip)
+in the source distribution. The wheel and Windows preview omit that ZIP.
+The [builder](../scripts/build_case_study.py) uses fixed synthetic records
+and TallyDiff's public exports. It reads no local financial files. The two CSVs
+keep the same line endings on every platform so the saved review reopens.
+
+When the application version or export format changes, run
+`uv run --locked python -m scripts.build_case_study`. Inspect the new
+`dist/split-payment-example.zip` and repeat the [handoff](case-study.md#try-the-handoff)
+before replacing the copy in `docs/`. Run `uv run --locked pytest tests/test_documentation.py`
+to check the packaged example and the API walkthrough. Excel creation
+timestamps may vary, so the tests compare sheet contents.
+
 ### Windows preview
 
 After `uv build`, create and verify the preview from the same checkout.

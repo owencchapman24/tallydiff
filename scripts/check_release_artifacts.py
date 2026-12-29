@@ -55,6 +55,7 @@ PROJECT_FILES = frozenset(
         "docs/python-api.md",
         "docs/reference.md",
         "docs/split-payment.png",
+        "docs/split-payment-example.zip",
         "docs/tallydiff-walkthrough.gif",
         "docs/validation.md",
         "docs/demo.md",

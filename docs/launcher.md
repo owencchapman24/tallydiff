@@ -1,5 +1,19 @@
 # Run TallyDiff locally
 
+## Choose a starting point
+
+| Goal | What to open |
+| --- | --- |
+| Inspect a real report with synthetic data | [Split-payment example](case-study.md). The example ZIP contains the inputs, reports and saved review. |
+| Run the preview on Windows | [Windows launcher](#windows-development-preview). The first start downloads dependencies. |
+| Run the latest tagged version | [v0.9.0 source](#first-installation-from-the-v090-release) and its lockfile. |
+| Test a built Python package | [Wheel instructions](#start-from-an-installed-wheel). The wheel includes the built-in sample. |
+
+The preview is a local, single-user application. The [test workflow](development.md#continuous-integration)
+checks the Windows launcher and runs the suite on Linux with Python 3.12 and
+3.14. The [Windows test record](v1-readiness.md#stage-4-first-run) describes
+the browser and installation checks. macOS has no automated test job.
+
 ## Windows development preview
 
 1. Use **TallyDiff-Windows-preview.zip** if you have it, or get the
