@@ -6,6 +6,7 @@ import subprocess
 import sys
 import venv
 from pathlib import Path
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -92,6 +93,67 @@ def test_smoke_recognizes_a_successful_install_that_needs_a_new_window(source_fo
     }
     assert windows_preview_smoke._launch(source_folder, env, phase="WinGet installation")
     assert "WinGet stand-in" in (source_folder / "start.log").read_text()
+
+
+@pytest.mark.parametrize("browser,connected", [("msedge\n", True), ("", False)])
+def test_browser_check_distinguishes_a_real_connection(monkeypatch, browser, connected):
+    probe = Mock(return_value=subprocess.CompletedProcess([], 0, stdout=browser))
+    monkeypatch.setattr(subprocess, "run", probe)
+    assert windows_preview_smoke._check_browser(61234) is connected
+
+
+@pytest.fixture
+def cleanup(monkeypatch, tmp_path):
+    launcher = Mock(pid=456)
+    launcher.poll.return_value = None
+    kill = Mock(return_value=subprocess.CompletedProcess([], 255))
+    connect = MagicMock(side_effect=ConnectionRefusedError)
+    monkeypatch.setattr(subprocess, "run", kill)
+    monkeypatch.setattr(windows_preview_smoke.socket, "create_connection", connect)
+    return launcher, tmp_path, kill, connect
+
+
+def test_child_cleanup_warning_requires_verified_shutdown(cleanup, capsys):
+    launcher, system, kill, connect = cleanup
+    windows_preview_smoke._stop_launcher(launcher, system, 61234, True)
+    assert kill.call_args.args[0] == [system / "taskkill.exe", "/PID", "456", "/T", "/F"]
+    launcher.wait.assert_called_once_with(timeout=10)
+    connect.assert_called_once_with(("127.0.0.1", 61234), timeout=4)
+    assert "::warning::taskkill exited 255" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "code,port,connected", [(255, None, True), (255, 61234, False), (1, 61234, True)]
+)
+def test_other_cleanup_errors_remain_fatal(cleanup, code, port, connected):
+    launcher, system, kill, _ = cleanup
+    kill.return_value.returncode = code
+    with pytest.raises(subprocess.CalledProcessError):
+        windows_preview_smoke._stop_launcher(launcher, system, port, connected)
+
+
+def test_cleanup_rejects_a_live_launcher_or_inconclusive_connection(cleanup):
+    launcher, system, _, connect = cleanup
+    launcher.wait.side_effect = subprocess.TimeoutExpired("cmd", 10)
+    with pytest.raises(subprocess.TimeoutExpired):
+        windows_preview_smoke._stop_launcher(launcher, system, 61234, True)
+    connect.assert_not_called()
+    launcher.wait.side_effect = None
+    connect.side_effect = TimeoutError
+    with pytest.raises(TimeoutError):
+        windows_preview_smoke._stop_launcher(launcher, system, 61234, True)
+
+
+@pytest.mark.parametrize("code", [0, 255])
+def test_cleanup_rejects_a_server_still_listening(cleanup, monkeypatch, code):
+    launcher, system, kill, connect = cleanup
+    kill.return_value.returncode = code
+    connect.side_effect = None
+    clock = Mock()
+    clock.monotonic.side_effect = [0, 11]
+    monkeypatch.setattr(windows_preview_smoke, "time", clock)
+    with pytest.raises(RuntimeError, match="still listening"):
+        windows_preview_smoke._stop_launcher(launcher, system, 61234, True)
 
 
 def test_no_package_manager(source_folder):

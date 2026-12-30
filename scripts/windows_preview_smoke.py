@@ -120,7 +120,7 @@ def _clean_environment(work: Path) -> dict[str, str]:
     return env
 
 
-def _check_browser(port: int) -> None:
+def _check_browser(port: int) -> bool:
     # An OS browser association can be unavailable in a noninteractive session.
     # Report that separately from installer and server failures.
     script = f"""
@@ -130,18 +130,59 @@ def _check_browser(port: int) -> None:
         foreach ($client in $clients) {{
             $name = (Get-Process -Id $client.OwningProcess -ErrorAction SilentlyContinue).Name
             if ($name -in 'msedge','chrome','firefox') {{
-                Write-Output "Default browser connected on port {port} ($name)"
+                Write-Output $name
                 exit 0
             }}
         }}
         Start-Sleep -Seconds 1
     }}
-    Write-Output "::warning::No default browser connection observed on the hosted runner"
+    exit 0
     """
     shell = Path(os.environ["SYSTEMROOT"], "System32/WindowsPowerShell/v1.0/powershell.exe")
-    subprocess.run(
-        [shell, "-NoProfile", "-NonInteractive", "-Command", script], timeout=60, check=True
+    result = subprocess.run(
+        [shell, "-NoProfile", "-NonInteractive", "-Command", script],
+        timeout=60,
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
     )
+    browser = result.stdout.strip()
+    if browser.lower() in {"msedge", "chrome", "firefox"}:
+        print(f"Default browser connected on port {port} ({browser})", flush=True)
+        return True
+    print("::warning::No default browser connection observed on the hosted runner")
+    return False
+
+
+def _stop_launcher(
+    process: subprocess.Popen, system: Path, healthy_port: int | None, browser_connected: bool
+) -> None:
+    # Target only our live cmd.exe tree. The port is evidence of shutdown, never a PID lookup.
+    cleanup = None
+    if process.poll() is None:
+        cleanup = subprocess.run(
+            [system / "taskkill.exe", "/PID", str(process.pid), "/T", "/F"],
+            timeout=20,
+            stdout=subprocess.DEVNULL,
+        )
+    process.wait(timeout=10)
+    if healthy_port is not None:
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                with socket.create_connection((LOOPBACK, healthy_port), timeout=4):
+                    pass
+            except ConnectionRefusedError:
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"Preview still listening on port {healthy_port}")
+            time.sleep(0.2)
+    if cleanup is not None and cleanup.returncode:
+        # On hosted Windows, taskkill can report a child it couldn't terminate after
+        # launching Edge. Only tolerate that status after verifying both shutdowns.
+        if cleanup.returncode != 255 or healthy_port is None or not browser_connected:
+            cleanup.check_returncode()
+        print("::warning::taskkill exited 255, but the launcher and preview server stopped")
 
 
 def _with_installed_uv(env: dict[str, str]) -> dict[str, str]:
@@ -165,6 +206,8 @@ def _launch(work: Path, env: dict[str, str], *, phase: str) -> bool:
     log = work / "start.log"
     capture = work / "capture.txt"
     capture.unlink(missing_ok=True)
+    healthy_port = None
+    browser_connected = False
     with log.open("wb") as output:
         process = subprocess.Popen(
             [system / "cmd.exe", "/d", "/c", "call", START],
@@ -193,7 +236,7 @@ def _launch(work: Path, env: dict[str, str], *, phase: str) -> bool:
                     ):
                         raise RuntimeError("WinGet prompt missing")
                     url = hint[1]
-                    _check_browser(int(hint[2]))
+                    browser_connected = _check_browser(int(hint[2]))
                     break
                 elif capture.exists() and capture.stat().st_size:
                     url = capture.read_text(encoding="ascii").rstrip("/")
@@ -218,21 +261,14 @@ def _launch(work: Path, env: dict[str, str], *, phase: str) -> bool:
                 response = connection.getresponse()
                 if response.status != 200 or response.read() != b"ok":
                     raise RuntimeError("Streamlit health check failed")
+            healthy_port = int(match[1])
             print(f"{phase}: {url} healthy", flush=True)
             return False
         except Exception:
             print(log.read_text(errors="replace")[-2000:], file=sys.stderr)
             raise
         finally:
-            # Scope tree cleanup to our live cmd.exe, never to a port or process name.
-            if process.poll() is None:
-                subprocess.run(
-                    [system / "taskkill.exe", "/PID", str(process.pid), "/T", "/F"],
-                    check=True,
-                    timeout=20,
-                    stdout=subprocess.DEVNULL,
-                )
-            process.wait(timeout=10)
+            _stop_launcher(process, system, healthy_port, browser_connected)
 
 
 def main() -> None:
