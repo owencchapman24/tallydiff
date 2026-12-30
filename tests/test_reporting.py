@@ -265,7 +265,7 @@ def test_source_manifest_is_exact_ordered_and_does_not_retain_uploaded_bytes():
 
 def test_snapshot_and_derived_category_models_are_frozen_slotted_and_versioned():
     report = build_report(_mixed_result()[0], **_arguments())
-    assert report.application_version == "0.9.0"
+    assert report.application_version == "1.0.0"
     for model in (report, report.source_a, report.categories[0]):
         assert is_dataclass(model) and not hasattr(model, "__dict__")
         attribute = fields(model)[0].name

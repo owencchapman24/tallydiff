@@ -22,7 +22,9 @@ Excel. The example includes the original synthetic records and one open question
 
 ## Quick start
 
-This branch is the **v1.0 development preview**. The latest tagged version is
+This branch is testing the **1.0.0 release candidate**.
+See [what changed and how to upgrade](docs/release-notes.md).
+The latest tagged version is
 [v0.9.0](https://github.com/owencchapman24/tallydiff/tree/v0.9.0).
 For that version, use the [release instructions](docs/launcher.md#first-installation-from-the-v090-release).
 

@@ -62,6 +62,7 @@ PROJECT_FILES = frozenset(
         "docs/launcher.md",
         "docs/windows-quick-start.txt",
         "docs/reconciliation.md",
+        "docs/release-notes.md",
         "docs/compatibility.md",
         "docs/v1-readiness.md",
         "tests/fixtures/upgrade/invoices.xlsx",

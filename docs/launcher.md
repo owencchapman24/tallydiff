@@ -103,14 +103,14 @@ if 8501 is busy. Specifying `--port` always requests that exact port.
 
 ## Start from an installed wheel
 
-If you have a built wheel, open a terminal in the folder that contains it.
+If you have the 1.0.0 candidate wheel, open a terminal in the folder that contains it.
 These commands create a separate environment and install the wheel with
 compatible dependencies. Use the source instructions above for the exact
 dependency versions tested with the release.
 
 ```sh
 uv venv --python 3.12
-uv pip install --python .venv ./tallydiff-0.9.0-py3-none-any.whl
+uv pip install --python .venv ./tallydiff-1.0.0-py3-none-any.whl
 ```
 
 On Windows, run `.\.venv\Scripts\tallydiff.exe`. On macOS or Linux, run

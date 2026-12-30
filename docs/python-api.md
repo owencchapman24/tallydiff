@@ -240,8 +240,8 @@ strings. Selected `key_pairs` preserve component order and exact column names.
 Discovery returns immutable advisory facts. It does not produce
 `ReconciliationFinding` objects or change the engine configuration.
 
-This pre-1.0 release does not promise permanent stability for every
-discovery-layer detail. Leading-underscore helpers, snapshot `_key_rows`
+Discovery internals can change between releases.
+Leading-underscore helpers, snapshot `_key_rows`
 storage and Streamlit cache holders are private implementation details.
 The engine receives only explicitly configured, normally ingested records.
 Discovery does not change its existing API behavior.

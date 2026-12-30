@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tallydiff"
-version = "0.9.0"
+version = "1.0.0"
 description = "Traceable reconciliation for structured financial exports."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -127,6 +127,7 @@ include = [
     "/docs/launcher.md",
     "/docs/windows-quick-start.txt",
     "/docs/reconciliation.md",
+    "/docs/release-notes.md",
     "/docs/compatibility.md",
     "/docs/v1-readiness.md",
     "/.github/workflows/ci.yml",

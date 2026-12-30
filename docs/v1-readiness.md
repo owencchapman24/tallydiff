@@ -176,9 +176,11 @@ reviewed CSV and HTML matched byte for byte. All five Excel sheets matched.
 Chrome and Edge also opened the HTML report with networking and JavaScript
 disabled.
 
-The reports currently carry the development package's version, `0.9.0`.
-[Regenerate the example](development.md#refresh-the-split-payment-example)
-when the candidate version changes and repeat the handoff before release.
+[CI run 105](https://github.com/owencchapman24/tallydiff/actions/runs/52639884615)
+passed on the Stage 5 handoff at `abf1aa7`. Python 3.12 and 3.14 each passed
+5,373 tests and seven subtests, with 16 skips. Windows passed 34 launcher
+tests, including checks specific to Windows. Edge connected after setup
+through WinGet. These results cover the last build with version `0.9.0`.
 
 ### Input and export limits
 
@@ -206,27 +208,76 @@ when the candidate version changes and repeat the handoff before release.
   temporarily reduced to 1 MiB, rejection peaked at 1.14 MiB. The normal
   limit remains **64 MiB**.
 
-## Before a release candidate
+## Stage 6 release candidate
+
+The [candidate notes](release-notes.md) describe the proposed 1.0.0 build.
+The application version changed independently of the file formats. The
+[regenerated example](development.md#refresh-the-split-payment-example)
+keeps both CSV inputs, the mapping, the saved review and the reviewed CSV
+byte for byte. The reports now identify TallyDiff 1.0.0.
+
+### Local verification
+
+These results cover the candidate built on `abf1aa7` with the local version
+and documentation changes. CI run 105 predates those changes.
+
+- **Package checks.** On Windows 11, Python 3.12.16 passed 5,389 tests
+  and seven subtests across 70 modules. The lock, lint, formatting and
+  archive checks passed. Independent review checked the version changes,
+  the synthetic example and the file lists for the wheel, source archive
+  and Windows preview. The upgrade notes now distinguish preparing a
+  download from saving it, and explain the 8 MiB profile limit.
+- **Installed wheel.** Two clean environments outside the checkout ran
+  both command entry points, verified all 22 runtime files against the
+  wheel and passed the report, review and historical upgrade checks.
+  Python 3.12.16 used the lockfile with Streamlit 1.65.0 and PyArrow 25.0.1.
+  Python 3.14.8 resolved Streamlit 1.69.0 and PyArrow 26.0.1 from the wheel
+  requirements. Both used openpyxl 3.1.5.
+- **Windows preview.** A temporary extraction with uv available downloaded
+  Python 3.14.11. Headless Chrome 159 and Edge 159 reproduced **+245** and
+  three exceptions, reopened the saved review and completed the
+  [split-payment handoff](case-study.md#try-the-handoff). The mapping,
+  review JSON, reviewed CSV and HTML matched byte for byte. All five
+  workbook sheets matched. Both browsers opened the HTML offline with
+  JavaScript disabled. A separate first launch and offline restart passed
+  with port 8501 occupied.
+- **Historical review.** Both browsers restored the v0.9.0 XLSX/CSV review
+  on **Current**, including the **+0.01** difference, both dispositions
+  and the multiline note. The saved JSON matched the original bytes.
+  Switching to **Archive** or converting the CSV to CRLF made the old
+  review ineligible. Each failed restore preserved the existing note,
+  disposition, JSON, both CSVs and both annotated reports.
+- **Mapping and editing.** Chrome exercised manual and suggested mappings
+  with both dependency sets. Sorting by delta and editing V004 / 1045
+  changed only that key. A 16,385-byte draft left the last valid downloads
+  intact. Filtering the row out cleared the editor. A saved edit invalidated
+  the annotated HTML. A repeat run retained the note. A 64-column CSV
+  and workbook pair skipped automatic rankings and accepted an explicit
+  profile. The HTML listed all 24 findings and the workbook preserved
+  all 48 source records.
+- **Interrupted reports.** In Chrome with the locked wheel, switching to
+  Files while each annotated report was being prepared left no partial
+  download. The note, disposition, JSON, both CSVs and the other report
+  survived. Retrying each format reproduced all 7,800 findings, including
+  a single **+1** exception. HTML referenced all 15,600 source records
+  and XLSX preserved their original fields.
+
+## Before release
 
 1. **Approve the compatibility boundary.** Review the proposed rules and
    migration policy. Keep the documented shared key width prerequisite for
    Python callers or explicitly decide whether mixed widths should fail
    earlier. The app always pairs columns. Without normalization the Python
    engine can accept unequal tuple widths that cannot share a report mapping.
-2. **Complete reliability checks.** Confirm the proposed input limits on
-   representative workloads. Include browser memory and a real interruption
-   during report preparation. Verify retry behavior, notes and downloads.
-3. **Exercise actual upgrade and install paths.** Use the candidate in a clean
-   environment, including Windows. Run the [browser checklist](development.md#manual-browser-release-acceptance)
-   and the mixed-file restore. Check the wide-file notice, download contents,
-   report reuse after edits and a failed restore without loss of current notes.
-   Test the wheel with the dependency versions users will obtain or distribute
-   tested constraints. The locked environment covers only one set of versions.
-4. **Check the demonstration against the candidate.** Follow the
-   [invoice walkthrough](tallydiff-walkthrough.gif) and the
-   [balanced split-payment case](case-study.md). Confirm the screen labels,
-   source evidence, restored notes and annotated exports still match.
-5. **Confirm distribution scope.** The owner deferred the licensing decision.
+2. **Review the operating limits.** Confirm the input limits for representative
+   workloads and assess the [long-session memory results](#chrome-endurance-and-measurement-overhead).
+   The synthetic browser checks do not establish a maximum for a busy tab.
+3. **Check the Windows desktop experience.** Repeat the first run on a clean
+   Windows 11 desktop. Include Explorer extraction, prompts, installation of
+   uv and the default browser. Follow the
+   [browser checklist](development.md#manual-browser-release-acceptance).
+   Repeat the handoff and upgrade checks if the candidate changes.
+4. **Confirm distribution scope.** The owner deferred the licensing decision.
    Leave the repository and package metadata without a license until the
    owner chooses one. Check the release contents and support scope against
    the [installation guide](launcher.md). A native installer is optional.
