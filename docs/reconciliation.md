@@ -11,10 +11,13 @@ trims text keys and reads XLSX cell values. Numeric `101` displayed as
 `00101` gives key `101`. Invalid required values and selected XLSX formulas
 or errors block the run.
 
-Python callers should provide the same number of key components in the same
-order on every row of both files. With normalization off, `reconcile` compares
-the supplied tuples directly. Review sessions and reports require a single
-consistent key width.
+For a supported run, use the same number of key components in the same
+order on every row of both files. The app enforces this by pairing columns.
+In Python, `reconcile` with `key_normalization=None` treats `("101",)` and
+`("101", "North")` as distinct keys. The plain exception CSV can show both,
+but a review session or an HTML or Excel report requires a single shared
+mapping. An [explicit normalization configuration](python-api.md#reconciliation-kernel)
+checks every key against its rule count even when all rules are off.
 
 Key normalization defaults to off. Each key pair uses the same rules on both
 sides. TallyDiff applies enabled rules once, starting with Unicode case folding,

@@ -262,13 +262,43 @@ and documentation changes. CI run 105 predates those changes.
   a single **+1** exception. HTML referenced all 15,600 source records
   and XLSX preserved their original fields.
 
+### Candidate CI and endurance
+
+[CI run 107](https://github.com/owencchapman24/tallydiff/actions/runs/52646061341)
+passed on [b12e6a7](https://github.com/owencchapman24/tallydiff/commit/b12e6a77fde1d341e7f581b09df1b1d92e6a2913).
+Python 3.12 and 3.14 each passed 5,373 tests and seven subtests, skipped
+25 Windows cases and verified the installed wheel. Windows passed all
+43 launcher tests. Edge connected after WinGet setup on Windows Server
+2025, and the sample passed with a fresh Python 3.14.11.
+
+The preceding run reached a healthy server but failed during process
+cleanup. The test now waits for the launcher to exit and checks that the
+server port refuses connections. Only after both checks and an observed
+browser connection can a child cleanup status of 255 become a warning.
+
+The locked wheel completed 240 same-name replacements of a 1,000-row
+CSV in a fresh Chrome profile. A temporary copy of Streamlit's frontend
+ran the test actions without a debugger. All 240 fingerprints matched the
+earlier run, and all 239,999 review entries had the expected keys and
+order. The sampled server working set peaked at 144.05 MiB.
+
+| Memory in MiB | Cycles 121–150, median | Cycles 211–240, median | After 60 seconds idle |
+| --- | ---: | ---: | ---: |
+| Chrome app renderer, private bytes | 291.17 | 322.98 | 185.64 |
+| Chrome processes, summed working sets | 954.73 | 996.05 | 820.56 |
+| Server working set | 142.72 | 143.50 | 144.01 |
+
+Renderer memory grew by an estimated 0.334 MiB per cycle over cycles
+121–240, close to the [earlier measurement](#chrome-endurance-and-measurement-overhead).
+Memory fell during idle time. The run did not establish a plateau under
+continuous use. Keep the long-session warning in the release notes.
+
 ## Before release
 
-1. **Approve the compatibility boundary.** Review the proposed rules and
-   migration policy. Keep the documented shared key width prerequisite for
-   Python callers or explicitly decide whether mixed widths should fail
-   earlier. The app always pairs columns. Without normalization the Python
-   engine can accept unequal tuple widths that cannot share a report mapping.
+1. **Approve the compatibility boundary.** Review the [upgrade policy](compatibility.md)
+   and [reconciliation rules](reconciliation.md). The candidate preserves
+   v0.9.0 key-width behavior in all three modes. Python callers should use a common
+   key width to support review and reporting.
 2. **Review the operating limits.** Confirm the input limits for representative
    workloads and assess the [long-session memory results](#chrome-endurance-and-measurement-overhead).
    The synthetic browser checks do not establish a maximum for a busy tab.
@@ -290,5 +320,5 @@ diff. Check that only synthetic data goes into the release. Verify the candidate
 and PR jobs on Python 3.12 and 3.14. After approval, verify the merge on
 `main`, create the annotated tag on that exact commit and check the tag jobs.
 The first GitHub Release should include the installation steps, known limits,
-upgrade instructions, tested artifacts and checksums. Keep release publication
-separate from the development branch.
+upgrade instructions and [verified downloads and checksums](development.md#prepare-release-downloads).
+Keep release publication separate from the development branch.

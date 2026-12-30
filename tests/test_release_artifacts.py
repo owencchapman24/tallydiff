@@ -19,6 +19,7 @@ from scripts.check_release_artifacts import (
     ArtifactContentError,
     check_release_artifacts,
 )
+from scripts.prepare_release import prepare_release
 
 VERSION = "1.0.0"
 PACKAGE = f"tallydiff-{VERSION}"
@@ -197,6 +198,59 @@ def test_stale_launcher_cannot_enter_the_preview(release):
     with pytest.raises(ArtifactContentError, match="Start TallyDiff"):
         build_preview(dist, project_root=project)
     assert not (dist / ARCHIVE).exists() and not (dist / CHECKSUM).exists()
+
+
+def test_release_collects_only_checked_downloads_and_exact_checksums(release, tmp_path):
+    project, dist, _, source = release
+    write_archives(release)
+    build_preview(dist, project_root=project)
+    (dist / "split-payment-example.zip").write_bytes(b"locally regenerated")
+    (dist / "private.csv").write_bytes(b"local data")
+    (dist / "tallydiff-0.9.0.tar.gz").write_bytes(b"earlier release")
+    folder = tmp_path / "candidate"
+    prepare_release(dist, folder, project_root=project)
+    expected = {
+        ARCHIVE: (dist / ARCHIVE).read_bytes(),
+        f"{PACKAGE}-py3-none-any.whl": (dist / f"{PACKAGE}-py3-none-any.whl").read_bytes(),
+        f"{PACKAGE}.tar.gz": (dist / f"{PACKAGE}.tar.gz").read_bytes(),
+        "split-payment-example.zip": source[f"{PACKAGE}/docs/split-payment-example.zip"],
+    }
+    assert {p.name for p in folder.iterdir()} == {*expected, "SHA256SUMS"}
+    for name, data in expected.items():
+        assert (folder / name).read_bytes() == data
+    assert (folder / "SHA256SUMS").read_bytes() == b"".join(
+        f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode("ascii")
+        for name, data in expected.items()
+    )
+    with pytest.raises(FileExistsError):
+        prepare_release(dist, folder, project_root=project)
+    prepare_release(dist, folder, project_root=project, check=True)
+
+
+@pytest.mark.parametrize(
+    "name", ["private.csv", "SHA256SUMS", ARCHIVE, "split-payment-example.zip"]
+)
+def test_release_check_rejects_changes_without_overwriting(release, tmp_path, name):
+    project, dist, _, _ = release
+    write_archives(release)
+    build_preview(dist, project_root=project)
+    folder = tmp_path / "candidate"
+    prepare_release(dist, folder, project_root=project)
+    (folder / name).write_bytes(b"changed")
+    with pytest.raises(ArtifactContentError):
+        prepare_release(dist, folder, check=True, project_root=project)
+    assert (folder / name).read_bytes() == b"changed"
+
+
+def test_release_never_stages_a_failed_build(release, tmp_path):
+    project, dist, _, _ = release
+    write_archives(release)
+    build_preview(dist, project_root=project)
+    (project / "docs/split-payment-example.zip").write_bytes(b"replacement")
+    folder = tmp_path / "candidate"
+    with pytest.raises(ArtifactContentError, match="split-payment-example"):
+        prepare_release(dist, folder, project_root=project)
+    assert not folder.exists()
 
 
 def test_windows_start_is_only_in_the_source_distribution():

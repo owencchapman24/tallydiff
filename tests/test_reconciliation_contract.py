@@ -1,4 +1,4 @@
-"""Public API examples for the seven invoices in docs/reconciliation.md."""
+"""Public API examples for the reconciliation contract in docs/reconciliation.md."""
 
 import csv
 from decimal import Decimal
@@ -7,12 +7,17 @@ from io import StringIO
 import pytest
 
 from tallydiff import (
+    ColumnMapping,
     ComparisonFieldMapping,
     KeyNormalizationConfig,
     KeyNormalizationRules,
     NormalizationCollisionError,
     ReconciliationMode,
+    ReportError,
+    ReviewSessionError,
     Source,
+    bind_review_result,
+    build_report,
     export_exceptions_csv,
     ingest_csv,
     ingest_xlsx,
@@ -197,3 +202,39 @@ def test_changing_one_numeric_reference_to_padded_text_blocks_the_entire_batch(x
         item.original_key: tuple(row.source_row for row in item.records)
         for item in collision.originals
     } == {("north", "101"): (2,), ("north", "0101"): (4,)}
+
+
+@pytest.mark.parametrize("mode", list(ReconciliationMode))
+def test_different_key_widths_compare_as_distinct_but_cannot_share_a_mapping(mode):
+    data_a = b"Invoice,Due\n101,10.00\n"
+    data_b = b"Ref,Branch,Paid\n101,North,10.00\n"
+    left = ingest_csv(
+        data_a.decode(), source=Source.A, key_columns=("Invoice",), amount_column="Due"
+    )
+    right = ingest_csv(
+        data_b.decode(), source=Source.B, key_columns=("Ref", "Branch"), amount_column="Paid"
+    )
+
+    result = reconcile(left, right, mode=mode, key_normalization=None)
+    assert [(f.key, f.category.value) for f in result.findings] == [
+        (("101",), "a_only"),
+        (("101", "North"), "b_only"),
+    ]
+    rows = csv.DictReader(StringIO(export_exceptions_csv(result).decode("utf-8")))
+    assert [row["Matching key"] for row in rows] == ["101", "101 / North"]
+
+    inputs = dict(
+        data_a=data_a,
+        data_b=data_b,
+        mapping=ColumnMapping((("Invoice", "Ref"),), "Due", "Paid"),
+        format_a="csv",
+        format_b="csv",
+    )
+    with pytest.raises(ReviewSessionError, match="inconsistent key arity"):
+        bind_review_result(result, **inputs)
+    with pytest.raises(ReportError, match="inconsistent key arity"):
+        build_report(result, **inputs, label_a="invoices.csv", label_b="receipts.csv")
+
+    all_off = KeyNormalizationConfig((KeyNormalizationRules(),))
+    with pytest.raises(ValueError, match="File B source row 2: configuration length.*key length"):
+        reconcile(left, right, mode=mode, key_normalization=all_off)

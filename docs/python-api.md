@@ -303,9 +303,15 @@ every group, including accepted variances.
   values. Floats, other numeric types, NaN, and infinity are rejected.
 - Each row has a `Source` enum member, a positive integer source row number, and a
   nonempty tuple of nonblank strings as its key. Row numbers must be unique within
-  each file. The same row number may appear in both files. Use the same key
-  width across both sources. Without normalization, direct Python calls compare
-  different-width tuples as distinct keys, but reports require a shared mapping.
+  each file. The same row number may appear in both files.
+- Use the same number of key components in the same order on every row
+  of both sources. With `key_normalization=None`, `reconcile` treats tuples of
+  different lengths as distinct keys. `export_exceptions_csv` can still export
+  the result. No single `ColumnMapping` fits those keys, so `bind_review_result`
+  raises `ReviewSessionError` and `build_report` raises `ReportError`.
+  Passing a `KeyNormalizationConfig` makes `reconcile` raise `ValueError` if
+  any key length differs from the number of component rules, even when all
+  flags are false.
 - With `key_normalization=None`, engine keys are compared exactly, without trimming
   or case conversion. Optional normalization changes finding matching keys only.
   Original record keys and raw fields remain immutable evidence.

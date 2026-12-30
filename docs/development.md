@@ -151,6 +151,30 @@ offline restart. Streamlit AppTest runs the built-in sample from the
 extracted application and checks for **+245** and **three exceptions**.
 This default check leaves WinGet and the system browser alone.
 
+### Prepare release downloads
+
+Use a clean checkout of the commit being released. Build and test the
+wheel, source archive and Windows preview together. Keep that checkout
+and its `dist/` directory available for verification.
+
+```sh
+uv run --locked python -m scripts.prepare_release --output-dir dist/release
+uv run --locked python -m scripts.prepare_release --output-dir dist/release --check
+```
+
+The [release script](../scripts/prepare_release.py) creates a new folder
+with the wheel, source archive, Windows preview, split-payment example and
+`SHA256SUMS`. It checks the named builds and takes the example from the
+verified source archive. Other files in `dist/` stay out of the release.
+It refuses to overwrite a folder. Use `--check` to detect extra, missing
+or changed files without modifying the downloads.
+
+Keep these exact downloads together. Different line endings in a checkout
+or a different compressor can change archive checksums. Verify downloaded
+copies with `sha256sum --check SHA256SUMS` from their folder, or compare
+`Get-FileHash -Algorithm SHA256` for each file with its entry on Windows.
+The script does not upload files, create a Git tag or publish a release.
+
 ### Continuous integration
 
 [CI](../.github/workflows/ci.yml) runs on pushes and pull requests. Actions
